@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>House Tag AR</title>
+    <link rel="icon" href="data:," />
+    <script type="importmap">
+      { "imports": { "three": "/vendor/three.module.min.js" } }
+    </script>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <video id="cam" playsinline muted autoplay></video>
+    <canvas id="fx"></canvas>
+
+    <div id="hud">
+      <div id="hurt"></div>
+      <div id="dmg"></div>
+      <div id="tag"></div>
+      <div id="cross"></div>
+      <div id="top">
+        <button id="exit" class="round" aria-label="Leave match">
+          <svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" /></svg>
+        </button>
+        <span id="timer">0:00</span>
+      </div>
+      <div id="score"></div>
+      <div id="hp">
+        <span id="hp-num">100</span>
+        <div id="hp-bar"><div id="hp-fill"></div></div>
+      </div>
+      <div id="ammo" aria-label="Magazine"></div>
+      <button id="fire" class="round" aria-label="Fire">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="6" />
+          <path d="M12 2v5M12 17v5M2 12h5M17 12h5" />
+        </svg>
+      </button>
+      <button id="reload" class="round" aria-label="Reload">
+        <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5" /></svg>
+      </button>
+      <div id="count"></div>
+      <div id="dead">
+        <div>
+          <strong>TAGGED OUT</strong><span>Back in <b id="dead-count">3</b></span>
+        </div>
+      </div>
+    </div>
+
+    <section id="menu" class="screen on">
+      <div>
+        <h1>House Tag</h1>
+        <div class="kicker">Free for all · up to 8 players</div>
+        <p>
+          Point your phone at another player and pull the trigger. Two body shots or one headshot
+          tags them out.
+        </p>
+        <form id="join" autocomplete="off">
+          <label
+            >Name <input id="name" maxlength="12" placeholder="PLAYER" enterkeyhint="done"
+          /></label>
+          <fieldset>
+            <legend>Your top</legend>
+            <div id="colors"></div>
+          </fieldset>
+        </form>
+        <p id="notice" role="status"></p>
+        <button id="play" class="cta">Create room</button
+        ><button id="fresh" class="cta ghost" hidden>New room</button
+        ><button id="practice" class="cta ghost">Practice</button>
+      </div>
+    </section>
+
+    <section id="lobby" class="screen">
+      <div>
+        <div class="kicker plain">Room</div>
+        <h1 id="lobby-room"></h1>
+        <ul id="lobby-players"></ul>
+        <p id="lobby-status" role="status"></p>
+        <button id="share" class="cta">Invite players</button
+        ><button id="go" class="cta ghost" disabled>Start match</button
+        ><button id="leave" class="cta ghost">Leave</button>
+        <p id="lobby-link"></p>
+      </div>
+    </section>
+
+    <section id="pause" class="screen">
+      <div>
+        <h1>Leave?</h1>
+        <button id="stay" class="cta">Keep playing</button
+        ><button id="quit" class="cta ghost">Leave match</button>
+      </div>
+    </section>
+
+    <section id="end" class="screen">
+      <div>
+        <h1 id="end-title">Defeat</h1>
+        <div class="kicker" id="end-kicker">Free for all</div>
+        <div id="podium"></div>
+        <button id="again" class="cta">Play again</button
+        ><button id="end-leave" class="cta ghost">Leave</button>
+      </div>
+    </section>
+    <template id="place">
+      <div class="place">
+        <svg viewBox="0 0 120 60" aria-hidden="true">
+          <path d="M4 22h70l6-8h22v8h14v10H96l-4 6H70l-6 18H48l5-18H22l-6-6H4z" />
+        </svg>
+        <div class="who"><span class="name"></span><span class="you">YOU</span></div>
+        <div class="block">
+          <div><span class="rank"></span><small></small></div>
+        </div>
+      </div>
+    </template>
+
+    <script src="/mp/pose.js"></script>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

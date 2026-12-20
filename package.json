@@ -1,0 +1,25 @@
+{
+  "name": "house-tag-ar",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun server.ts",
+    "ci": "bun fmt --check && bun check && bun check -p public && bun test",
+    "screenshots": "bun scripts/screenshots.ts"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@mediapipe/pose": "0.5.1675469404",
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/three": "0.170.0",
+    "playwright": "^1.66.1"
+  },
+  "packageManager": "bun@1.4.5",
+  "engines": {
+    "bun": ">=1.4.5"
+  }
+}

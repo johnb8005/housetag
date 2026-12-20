@@ -1,0 +1,605 @@
+// House Tag AR: the match itself. Camera in the background, Three.js gun on top,
+// a hit counts when your crosshair is on the person the camera sees.
+import { startCamera, createDetector, hitTest } from "./detect.js";
+import { createGunLayer } from "./gun.js";
+import { SWATCHES, pickTarget, sampleTorso } from "./identify.js";
+import { initAudio, sfx } from "./sfx.js";
+
+const RULES = {
+  magazine: 8,
+  fireGapMs: 220,
+  reloadMs: 1250,
+  head: 100,
+  body: 50,
+  practiceRespawnMs: 1500,
+  pollMs: 150,
+};
+const $ = (id) => document.getElementById(id);
+const field = (id) => /** @type {HTMLInputElement} */ ($(id));
+const button = (id) => /** @type {HTMLButtonElement} */ ($(id));
+const video = /** @type {HTMLVideoElement} */ ($("cam"));
+const gun = createGunLayer($("fx"));
+gun.show(false);
+
+function storedId() {
+  try {
+    let id = localStorage.getItem("house-tag-id");
+    if (!id)
+      localStorage.setItem(
+        "house-tag-id",
+        (id = crypto.randomUUID?.() || String(Math.random()).slice(2)),
+      );
+    return id;
+  } catch (e) {
+    return String(Math.random()).slice(2);
+  }
+}
+const S = {
+  id: storedId(),
+  name: "PLAYER",
+  room: /** @type {string | null} */ (null), // from the invite link, or made when you create one
+  color: "grey",
+  mode: /** @type {null | 'match' | 'practice'} */ (null),
+  guess: null, // which opponent the person in view is taken to be
+  guessAt: 0,
+  shareNote: "",
+  reloading: false,
+  server: null,
+  since: 0,
+  phase: "menu",
+  polling: null,
+  busy: false,
+  ammo: RULES.magazine,
+  cooldownUntil: 0,
+  reloadUntil: 0,
+  startedAt: 0,
+  practice: { hp: 100, score: 0, downUntil: 0 },
+  detector: null,
+  wasAlive: true,
+  lastCount: 0,
+};
+
+// ------------------------------------------------------------------ screens
+const SCREENS = ["menu", "lobby", "pause", "end"];
+function show(id) {
+  for (const s of SCREENS) $(s).classList.toggle("on", s === id);
+  const playing = id === null || id === "pause";
+  $("hud").classList.toggle("on", playing);
+  gun.show(playing);
+}
+const notice = (text) => ($("notice").textContent = text || "");
+
+// ------------------------------------------------------------------ getting in
+async function enter(mode) {
+  initAudio();
+  notice("");
+  S.name = (field("name").value.trim() || "PLAYER").toUpperCase().slice(0, 12);
+  S.color =
+    /** @type {HTMLInputElement} */ (document.querySelector("#colors input:checked"))?.value ||
+    "grey";
+  // these two must be asked for straight from the tap
+  try {
+    // iOS only: motion access has to be asked for; elsewhere it is simply on
+    const motion = /** @type {{ requestPermission?: () => Promise<string> }} */ (
+      /** @type {unknown} */ (window.DeviceMotionEvent)
+    );
+    await motion?.requestPermission?.();
+  } catch (e) {
+    /* gun just won't sway */
+  }
+  try {
+    await document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+  } catch (e) {
+    /* stay windowed */
+  }
+  try {
+    await navigator.wakeLock?.request("screen");
+  } catch (e) {
+    /* screen may dim */
+  }
+
+  button("play").disabled = button("practice").disabled = true;
+  try {
+    if (!video.srcObject) {
+      notice("Starting the camera…");
+      await startCamera(video);
+    }
+    if (!S.detector) {
+      notice("Loading the person detector…");
+      S.detector = await createDetector(video);
+    }
+  } catch (e) {
+    const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
+    notice(
+      denied
+        ? "Camera access was blocked. Allow the camera for this page and try again."
+        : e?.message || "Could not start the camera.",
+    );
+    return;
+  } finally {
+    button("play").disabled = button("practice").disabled = false;
+  }
+  notice("");
+  if (mode === "match") {
+    if (!S.room) S.room = newRoomCode();
+    history.replaceState(null, "", "#" + S.room); // the address bar is now the invite link
+    refreshMenu();
+  }
+  S.mode = mode;
+  S.ammo = RULES.magazine;
+  S.reloadUntil = 0;
+  S.startedAt = performance.now();
+  if (mode === "practice") {
+    S.practice = { hp: 100, score: 0, downUntil: 0 };
+    S.phase = "play";
+    show(null);
+  } else {
+    S.since = 0;
+    S.server = null;
+    S.phase = "lobby";
+    S.shareNote = "";
+    renderLobby();
+    show("lobby");
+    clearInterval(S.polling);
+    S.polling = setInterval(() => {
+      if (!S.busy) api();
+    }, RULES.pollMs);
+    api();
+  }
+}
+function leave() {
+  clearInterval(S.polling);
+  S.polling = null;
+  if (S.mode === "match") api({ act: "leave" });
+  S.mode = null;
+  S.phase = "menu";
+  S.server = null;
+  $("dead").classList.remove("on");
+  $("count").classList.remove("on");
+  show("menu");
+}
+
+// ------------------------------------------------------------------ talking to the server
+async function api(extra) {
+  if (!extra) S.busy = true;
+  try {
+    const res = await fetch("/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: S.id,
+        room: S.room,
+        name: S.name,
+        color: S.color,
+        since: S.since,
+        ...extra,
+      }),
+    });
+    const data = await res.json();
+    if (S.mode === "match") apply(data);
+  } catch (e) {
+    /* wifi hiccup: the next poll retries */
+  } finally {
+    if (!extra) S.busy = false;
+  }
+}
+const mine = () => S.server?.players.find((p) => p.id === S.id);
+const others = () => S.server?.players.filter((p) => p.id !== S.id) || [];
+const rgb = (color) => `rgb(${(SWATCHES[color] || SWATCHES.grey).join(",")})`;
+
+function apply(data) {
+  if (data.left || data.error) return;
+  if (data.full) {
+    leave();
+    notice("This game is full. Try again when someone leaves.");
+    return;
+  }
+  S.server = data;
+  for (const e of data.events) {
+    if (e.n <= S.since) continue;
+    S.since = e.n;
+    // with two players a miss was meant for you; in a crowd it could be anyone's
+    if (e.type === "shot" && e.by !== S.id && data.players.length === 2) {
+      sfx.incoming();
+      gun.incoming();
+    }
+    if (e.type === "hit" && e.target === S.id) {
+      gun.incoming();
+      hurtFlash();
+      e.killed ? sfx.out() : sfx.hurt();
+    }
+    if (e.type === "hit" && e.by === S.id && e.killed) sfx.kill();
+  }
+  const me = mine();
+  if (data.phase !== S.phase) {
+    const from = S.phase;
+    S.phase = data.phase;
+    if (data.phase === "lobby") show("lobby");
+    if (data.phase === "countdown") {
+      S.ammo = RULES.magazine;
+      S.reloadUntil = 0;
+      S.lastCount = 0;
+      show(null);
+    }
+    if (data.phase === "play") {
+      S.startedAt = performance.now();
+      sfx.beep(true);
+      if (from !== "countdown") show(null);
+    }
+    if (data.phase === "over") finish(data.winner === S.id);
+  }
+  if (data.phase === "lobby") renderLobby();
+  const counting = data.phase === "countdown";
+  $("count").classList.toggle("on", counting);
+  if (counting) {
+    const n = Math.min(3, Math.ceil(data.countdown / 1000));
+    if (n !== S.lastCount && n > 0) {
+      S.lastCount = n;
+      $("count").textContent = String(n);
+      sfx.beep(false);
+    }
+  }
+  const out = data.phase === "play" && me && !me.alive;
+  $("dead").classList.toggle("on", !!out);
+  if (out) $("dead-count").textContent = String(Math.max(1, Math.ceil(me.respawnIn / 1000)));
+  if (me && me.alive && !S.wasAlive) {
+    S.ammo = RULES.magazine;
+    S.reloadUntil = 0;
+  }
+  if (me) S.wasAlive = me.alive;
+}
+// ------------------------------------------------------------------ rooms and invites
+// A room is just a short code in the address after #. Creating one makes a fresh code;
+// opening someone's link puts you in theirs.
+function newRoomCode() {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O or 1/I to misread
+  const pick = crypto.getRandomValues(new Uint8Array(5));
+  return [...pick].map((n) => letters[n % letters.length]).join("");
+}
+function roomFromAddress() {
+  const code = decodeURIComponent(location.hash.slice(1))
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 8);
+  return code || null;
+}
+const inviteLink = () => `${location.origin}${location.pathname}#${S.room}`;
+function refreshMenu() {
+  $("play").textContent = S.room ? `Join room ${S.room}` : "Create room";
+  $("fresh").hidden = !S.room;
+}
+// The phone's own share sheet (Web Share API); copying the link is the fallback.
+async function invite() {
+  const url = inviteLink();
+  const say = (text) => {
+    S.shareNote = text;
+    renderLobby();
+  };
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: "House Tag",
+        text: `Join my House Tag game (room ${S.room})`,
+        url,
+      });
+      return;
+    } catch (e) {
+      if (e?.name === "AbortError") return; // they closed the sheet
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    say("Invite link copied. Paste it to the other players.");
+  } catch (e) {
+    say("Send the other players the link below.");
+  }
+}
+
+function renderLobby() {
+  $("lobby-room").textContent = S.room;
+  $("lobby-link").textContent = inviteLink();
+  const list = $("lobby-players");
+  list.textContent = "";
+  const players = S.server?.players || [{ id: S.id, name: S.name, color: S.color }];
+  for (const p of players) {
+    const li = document.createElement("li");
+    const dot = document.createElement("i");
+    dot.style.background = rgb(p.color);
+    li.append(dot, p.name);
+    if (p.id === S.id) li.className = "me";
+    list.appendChild(li);
+  }
+  const ready = players.length >= 2;
+  button("go").disabled = !ready;
+  // the next thing to do is the bright button: invite while alone, start once there is company
+  $("go").classList.toggle("ghost", !ready);
+  $("share").classList.toggle("ghost", ready);
+  $("lobby-status").textContent =
+    S.shareNote ||
+    (ready
+      ? `${players.length} players are in. Spread out, then anyone can start.`
+      : "Invite the others. They show up here the moment they join.");
+}
+// Everyone on a podium, winner on the right as the tallest block.
+function finish(won) {
+  $("dead").classList.remove("on");
+  $("count").classList.remove("on");
+  $("end-title").textContent = won ? "Victory" : "Defeat";
+  const ranked = [...(S.server?.players || [])].sort((a, b) => b.score - a.score);
+  $("end-kicker").textContent = `Free for all · ${ranked.length} players`;
+  const podium = $("podium");
+  podium.textContent = "";
+  const template = /** @type {HTMLTemplateElement} */ ($("place"));
+  ranked.forEach((p, i) => {
+    const el = /** @type {HTMLElement} */ (
+      /** @type {DocumentFragment} */ (template.content.cloneNode(true)).firstElementChild
+    );
+    el.classList.add(i === 0 ? "first" : i === 1 ? "second" : "rest");
+    el.querySelector(".name").textContent = p.name;
+    /** @type {HTMLElement} */ (el.querySelector(".you")).hidden = p.id !== S.id;
+    el.querySelector(".rank").textContent = String(i + 1);
+    el.querySelector("small").textContent = `${p.score} ${p.score === 1 ? "tag" : "tags"}`;
+    podium.prepend(el);
+  });
+  show("end");
+  won ? sfx.win() : sfx.lose();
+}
+
+// ------------------------------------------------------------------ aiming at a real person
+// The camera picture is centre-cropped to fill the screen, so the crosshair is always the centre of the video frame.
+function coverScale() {
+  return Math.max(innerWidth / (video.videoWidth || 1), innerHeight / (video.videoHeight || 1));
+}
+function toScreen(p) {
+  const k = coverScale();
+  return {
+    x: (p.x - video.videoWidth / 2) * k + innerWidth / 2,
+    y: (p.y - video.videoHeight / 2) * k + innerHeight / 2,
+  };
+}
+// Works out which opponent the person in view is, a few times a second.
+function identify(target) {
+  const now = performance.now();
+  if (now - S.guessAt < 200) return S.guess;
+  S.guessAt = now;
+  const standing = others().filter((p) => p.alive);
+  const seen = standing.length > 1 ? sampleTorso(video, target) : null;
+  return (S.guess = pickTarget(seen, standing));
+}
+function aim() {
+  const target = S.detector?.current();
+  if (!target) return { target: null, part: null, victim: null };
+  if (S.mode === "practice" && performance.now() < S.practice.downUntil)
+    return { target, part: null, victim: null };
+  const victim = S.mode === "match" ? identify(target) : null;
+  if (S.mode === "match" && !victim?.alive) return { target, part: null, victim: null };
+  const pad = 14 / coverScale();
+  const part = hitTest(target, video.videoWidth / 2, video.videoHeight / 2, pad);
+  return { target, part, victim };
+}
+function canShoot() {
+  if (S.mode === "practice") return S.phase === "play";
+  return S.mode === "match" && S.phase === "play" && !!mine()?.alive;
+}
+
+// ------------------------------------------------------------------ trigger
+function reload() {
+  const now = performance.now();
+  if (!canShoot() || now < S.reloadUntil || S.ammo === RULES.magazine) return;
+  S.reloadUntil = now + RULES.reloadMs;
+  S.reloading = true;
+  gun.reload(RULES.reloadMs / 1000);
+  sfx.reload();
+}
+function fire() {
+  const now = performance.now();
+  if (!canShoot() || now < S.cooldownUntil || now < S.reloadUntil) return;
+  if (S.ammo <= 0) {
+    sfx.empty();
+    reload();
+    S.cooldownUntil = now + 250;
+    return;
+  }
+  S.ammo--;
+  S.cooldownUntil = now + RULES.fireGapMs;
+  gun.fire();
+  sfx.shot();
+  const { part, victim } = aim();
+  if (part) {
+    const dmg = RULES[part];
+    damageNumber(dmg, part === "head");
+    const cross = $("cross");
+    cross.classList.remove("hit");
+    void cross.offsetWidth;
+    cross.classList.add("hit");
+    sfx.hit();
+    if (S.mode === "practice") {
+      S.practice.hp -= dmg;
+      if (S.practice.hp <= 0) {
+        S.practice.score++;
+        S.practice.hp = 100;
+        S.practice.downUntil = now + RULES.practiceRespawnMs;
+        sfx.kill();
+      }
+    } else api({ act: "hit", part, target: victim.id });
+  } else if (S.mode === "match") api({ act: "shot" });
+  if (S.ammo === 0) setTimeout(reload, 200);
+}
+function damageNumber(amount, crit) {
+  const el = document.createElement("b");
+  el.textContent = String(amount);
+  if (crit) el.className = "crit";
+  el.style.left = innerWidth / 2 + (Math.random() - 0.5) * 30 + "px";
+  el.style.top = innerHeight / 2 - 26 + "px";
+  $("dmg").appendChild(el);
+  setTimeout(() => el.remove(), 800);
+}
+function hurtFlash() {
+  const h = $("hurt");
+  h.style.transition = "none";
+  h.style.opacity = "0.7";
+  void h.offsetWidth;
+  h.style.transition = "opacity .7s ease-out";
+  h.style.opacity = "0";
+}
+
+// ------------------------------------------------------------------ HUD, every frame
+for (let i = 0; i < RULES.magazine; i++) $("ammo").appendChild(document.createElement("i"));
+const ammoTicks = [...$("ammo").children];
+function hudFrame() {
+  requestAnimationFrame(hudFrame);
+  if (!S.mode || !$("hud").classList.contains("on")) return;
+  const now = performance.now();
+  if (S.reloading && now >= S.reloadUntil) {
+    S.reloading = false;
+    S.ammo = RULES.magazine;
+  }
+  if (autoFire) fire();
+
+  const me = mine();
+  const lead = others().sort((a, b) => b.score - a.score)[0];
+  const hp = S.mode === "match" ? (me ? me.hp : 100) : 100;
+  $("hp-fill").style.height = hp + "%";
+  $("hp-fill").classList.toggle("low", hp <= 50);
+  $("hp-num").textContent = String(hp);
+  ammoTicks.forEach((el, i) => el.classList.toggle("spent", i >= S.ammo));
+  $("reload").classList.toggle("busy", now < S.reloadUntil);
+  $("score").textContent =
+    S.mode === "match"
+      ? `${me?.name ?? S.name} ${me?.score ?? 0}  ·  ${lead?.score ?? 0} ${lead?.name ?? "—"}`
+      : `PRACTICE  ·  ${S.practice.score} ${S.practice.score === 1 ? "TAG" : "TAGS"}`;
+  const secs = Math.floor((now - S.startedAt) / 1000);
+  $("timer").textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+
+  // name tag over the head of whoever the camera sees, and a red crosshair when the shot would land
+  const { target, part, victim } = aim();
+  const tag = $("tag");
+  const visible =
+    !!target &&
+    (S.mode === "practice" ? now >= S.practice.downUntil : !!victim && S.phase !== "lobby");
+  tag.classList.toggle("on", visible);
+  if (visible) {
+    const p = toScreen(target.top);
+    tag.textContent = S.mode === "match" ? victim.name : "TARGET";
+    tag.style.transform = `translate(${Math.max(50, Math.min(innerWidth - 50, p.x))}px,${Math.max(innerWidth <= 560 ? 124 : 78, p.y - 8)}px) translate(-50%,-100%)`;
+  }
+  $("cross").classList.toggle("locked", !!part && canShoot());
+}
+requestAnimationFrame(hudFrame);
+
+// ------------------------------------------------------------------ controls
+let autoFire = false;
+const fireBtn = $("fire");
+fireBtn.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  initAudio();
+  autoFire = true;
+  fireBtn.classList.add("down");
+  fire();
+  try {
+    fireBtn.setPointerCapture(e.pointerId);
+  } catch (err) {
+    /* fine */
+  }
+});
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
+  fireBtn.addEventListener(type, () => {
+    autoFire = false;
+    fireBtn.classList.remove("down");
+  });
+$("reload").addEventListener("pointerdown", (e) => {
+  e.stopPropagation();
+  reload();
+});
+$("exit").addEventListener("pointerdown", (e) => {
+  e.stopPropagation();
+  show("pause");
+});
+$("hud").addEventListener("pointerdown", (e) => {
+  if (e.target === $("hud")) fire();
+}); // tapping the view also fires
+$("hud").addEventListener("contextmenu", (e) => e.preventDefault());
+addEventListener("keydown", (e) => {
+  if (/** @type {HTMLElement} */ (e.target).tagName === "INPUT") return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    fire();
+  }
+  if (e.code === "KeyR") reload();
+});
+
+$("join").addEventListener("submit", (e) => e.preventDefault());
+$("play").addEventListener("click", () => enter("match"));
+$("practice").addEventListener("click", () => enter("practice"));
+$("go").addEventListener("click", () => api({ act: "start" }));
+$("again").addEventListener("click", () => api({ act: "start" }));
+$("leave").addEventListener("click", leave);
+$("end-leave").addEventListener("click", leave);
+$("quit").addEventListener("click", leave);
+$("stay").addEventListener("click", () => show(null));
+
+try {
+  field("name").value = localStorage.getItem("house-tag-name") || "";
+} catch (e) {
+  /* no saved name */
+}
+$("name").addEventListener("change", () => {
+  try {
+    localStorage.setItem("house-tag-name", field("name").value);
+  } catch (e) {
+    /* not saved */
+  }
+});
+// colour swatches: "what top are you wearing?"
+for (const [name, value] of Object.entries(SWATCHES)) {
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "radio";
+  input.name = "color";
+  input.value = name;
+  const dot = document.createElement("span");
+  dot.style.background = `rgb(${value.join(",")})`;
+  dot.title = name;
+  label.append(input, dot);
+  $("colors").appendChild(label);
+}
+{
+  let saved = "grey";
+  try {
+    saved = localStorage.getItem("house-tag-color") || saved;
+  } catch (e) {
+    /* no saved colour */
+  }
+  const pick = /** @type {HTMLInputElement} */ (
+    document.querySelector(`#colors input[value="${saved in SWATCHES ? saved : "grey"}"]`)
+  );
+  pick.checked = true;
+}
+$("colors").addEventListener("change", (e) => {
+  try {
+    localStorage.setItem("house-tag-color", /** @type {HTMLInputElement} */ (e.target).value);
+  } catch (err) {
+    /* not saved */
+  }
+});
+// arriving by invite link puts you in that room; otherwise you create one
+S.room = roomFromAddress();
+refreshMenu();
+addEventListener("hashchange", () => {
+  if (S.mode) return; // already in a game; the link applies next time
+  S.room = roomFromAddress();
+  refreshMenu();
+});
+$("fresh").addEventListener("click", () => {
+  S.room = null;
+  history.replaceState(null, "", location.pathname);
+  refreshMenu();
+});
+$("share").addEventListener("click", invite);
+if (!isSecureContext)
+  notice(
+    "This page is not on https, so the phone will refuse the camera. Use the https address the server printed.",
+  );
+
+window.__tag = { S, aim, fire, reload, enter, gun, show }; // handles for automated checks
