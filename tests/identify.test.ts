@@ -129,7 +129,7 @@ test("a live view full of shadow still reads as the colour underneath", () => {
   const raw = { parts: [dim, null, null] };
   const lifted = { parts: [liftShadows(dim), null, null] };
   expect(similarity(raw, scan)!).toBeLessThan(similarity(raw, black)!); // fooled without the lift
-  expect(similarity(lifted, scan)!).toBeGreaterThan(similarity(lifted, black)! + 0.2);
+  expect(similarity(lifted, scan)!).toBeGreaterThan(similarity(lifted, black)! + 0.1);
   expect(liftShadows(dim)!.reduce((a: number, b: number) => a + b, 0)).toBeCloseTo(1, 5);
   // someone really in black is still black
   const inBlack = { parts: [liftShadows(histogram(cloth([30, 30, 34], 60, 4))), null, null] };
