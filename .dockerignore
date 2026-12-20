@@ -1,0 +1,8 @@
+.git
+.github
+.cert
+node_modules
+docs
+tests
+scripts
+*.md

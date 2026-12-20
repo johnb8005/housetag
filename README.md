@@ -42,6 +42,19 @@ computer). The certificate is self-signed, so each phone warns once: Advanced, P
 - The first run needs `openssl` to make the certificate. Delete `.cert/` to make a new one
   if your computer's address changes.
 
+## Docker
+
+Every green build of `main` is tagged with the next patch version and published:
+
+```
+docker run -p 3000:3000 ghcr.io/johnb8005/housetag:latest
+```
+
+Then open `https://<this computer's address>:3000` on the phones. The address the container
+prints is its own internal one, so use the host's. Add `-v housetag-cert:/app/.cert` to keep the
+same certificate across restarts, or `-e HTTP=1` when an https proxy sits in front.
+`docker build -t housetag .` builds it locally.
+
 ## Controls
 
 Left button (or a tap anywhere on the view) fires, hold it to keep firing. Right button reloads;
@@ -78,6 +91,8 @@ bun run screenshots  # replay a staged three-phone match in headless Chromium
 `bun run screenshots` needs a Chromium: `bunx playwright install chromium` once, or set
 `CHROME_PATH` to a Chrome you already have. GitHub Actions (`.github/workflows/ci.yml`) runs the
 checks on every push and pull request, then makes the screenshots and uploads them as an artifact.
+When that is green on `main`, it tags the commit `x.y.z+1` (starting from the version in
+`package.json`) and pushes the image to `ghcr.io/johnb8005/housetag` for amd64 and arm64.
 
 ## Tuning
 
