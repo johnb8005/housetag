@@ -2,18 +2,23 @@
 // and answers "is this screen point on their head, their body, or nothing?".
 // Uses MediaPipe Pose (loaded as a global by /mp/pose.js); everything runs on the phone.
 
-export async function startCamera(video) {
+// facing: "environment" for the back camera (aiming), "user" for the selfie camera (scanning yourself)
+export async function startCamera(video, facing = "environment") {
   if (!navigator.mediaDevices?.getUserMedia)
     throw new Error(
       isSecureContext
         ? "This browser has no camera access."
         : "The camera only works on an https address.",
     );
+  // most phones can only run one camera at a time, so let go of the current one first
+  const old = /** @type {MediaStream | null} */ (video.srcObject);
+  old?.getTracks().forEach((t) => t.stop());
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
-    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
   });
   video.srcObject = stream;
+  video.classList.toggle("selfie", facing === "user"); // mirrored, like every selfie preview
   await video.play();
   return stream;
 }
@@ -81,7 +86,17 @@ export function buildTarget(lm, vw, vh) {
       b = P(j);
     if (a.v > SEEN && b.v > SEEN) limbs.push({ a, b, r: size * k });
   }
-  return { head, torso, limbs, size, top: { x: head.x, y: head.y - head.r } };
+  const seen = (i) => (lm[i].visibility > SEEN ? P(i) : null);
+  // named joints, for reading clothing colours off the body (identify.js)
+  const joints = {
+    shoulderL: sl,
+    shoulderR: sr,
+    hipL: hipsSeen ? hl : null,
+    hipR: hipsSeen ? hr : null,
+    kneeL: hipsSeen ? seen(KN_L) : null,
+    kneeR: hipsSeen ? seen(KN_R) : null,
+  };
+  return { head, torso, limbs, size, joints, top: { x: head.x, y: head.y - head.r } };
 }
 
 function inPolygon(pts, x, y) {

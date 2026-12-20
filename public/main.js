@@ -2,7 +2,7 @@
 // a hit counts when your crosshair is on the person the camera sees.
 import { startCamera, createDetector, hitTest } from "./detect.js";
 import { createGunLayer } from "./gun.js";
-import { SWATCHES, pickTarget, sampleTorso } from "./identify.js";
+import { MIN_SCORE, average, describe, encode, matchPlayer } from "./identify.js";
 import { initAudio, sfx } from "./sfx.js";
 
 const RULES = {
@@ -38,11 +38,12 @@ const S = {
   id: storedId(),
   name: "PLAYER",
   room: /** @type {string | null} */ (null), // from the invite link, or made when you create one
-  color: "grey",
   mode: /** @type {null | 'match' | 'practice'} */ (null),
   guess: null, // which opponent the person in view is taken to be
   guessAt: 0,
+  scores: /** @type {Record<string, number>} */ ({}), // running match score per opponent
   shareNote: "",
+  scanning: false,
   reloading: false,
   server: null,
   since: 0,
@@ -60,7 +61,7 @@ const S = {
 };
 
 // ------------------------------------------------------------------ screens
-const SCREENS = ["menu", "lobby", "pause", "end"];
+const SCREENS = ["menu", "lobby", "pause", "end", "scan"];
 function show(id) {
   for (const s of SCREENS) $(s).classList.toggle("on", s === id);
   const playing = id === null || id === "pause";
@@ -74,9 +75,6 @@ async function enter(mode) {
   initAudio();
   notice("");
   S.name = (field("name").value.trim() || "PLAYER").toUpperCase().slice(0, 12);
-  S.color =
-    /** @type {HTMLInputElement} */ (document.querySelector("#colors input:checked"))?.value ||
-    "grey";
   // these two must be asked for straight from the tap
   try {
     // iOS only: motion access has to be asked for; elsewhere it is simply on
@@ -121,6 +119,8 @@ async function enter(mode) {
   }
   notice("");
   if (mode === "match") {
+    // nobody plays unidentified: scan yourself first unless the server already knows you
+    if (!(await enrolled()) && !(await selfScan())) return;
     if (!S.room) S.room = newRoomCode();
     history.replaceState(null, "", "#" + S.room); // the address bar is now the invite link
     refreshMenu();
@@ -170,7 +170,6 @@ async function api(extra) {
         id: S.id,
         room: S.room,
         name: S.name,
-        color: S.color,
         since: S.since,
         ...extra,
       }),
@@ -185,10 +184,15 @@ async function api(extra) {
 }
 const mine = () => S.server?.players.find((p) => p.id === S.id);
 const others = () => S.server?.players.filter((p) => p.id !== S.id) || [];
-const rgb = (color) => `rgb(${(SWATCHES[color] || SWATCHES.grey).join(",")})`;
+const rgb = (tint) => (tint ? `rgb(${tint.join(",")})` : "transparent");
 
 function apply(data) {
   if (data.left || data.error) return;
+  if (data.needScan) {
+    // the server forgot us (it restarted): scan again, then carry on
+    if (!S.scanning) selfScan();
+    return;
+  }
   if (data.full) {
     leave();
     notice("This game is full. Try again when someone leaves.");
@@ -214,11 +218,12 @@ function apply(data) {
   if (data.phase !== S.phase) {
     const from = S.phase;
     S.phase = data.phase;
-    if (data.phase === "lobby") show("lobby");
+    if (data.phase === "lobby" && !S.scanning) show("lobby");
     if (data.phase === "countdown") {
       S.ammo = RULES.magazine;
       S.reloadUntil = 0;
       S.lastCount = 0;
+      S.scanning = false; // a match is starting: a half-done rescan can wait
       show(null);
     }
     if (data.phase === "play") {
@@ -248,6 +253,70 @@ function apply(data) {
   }
   if (me) S.wasAlive = me.alive;
 }
+// ------------------------------------------------------------------ scanning yourself
+// The server keeps one appearance embedding per player. You make your own: the selfie camera
+// looks at you for a second or two, and what it finds is what other phones will look for.
+async function post(body) {
+  const res = await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: S.id, ...body }),
+  });
+  return res.json();
+}
+async function enrolled() {
+  try {
+    return !!(await post({ act: "profile" })).enrolled;
+  } catch (e) {
+    return false;
+  }
+}
+const LOOKS = 12;
+async function selfScan() {
+  const back = $("lobby").classList.contains("on") ? "lobby" : "menu";
+  const say = (text) => ($("scan-status").textContent = text);
+  $("scan-bar").style.width = "0%";
+  say("Starting the selfie camera…");
+  show("scan");
+  S.scanning = true;
+  let saved = false;
+  try {
+    await startCamera(video, "user");
+    const looks = [];
+    let waitingSince = performance.now();
+    while (S.scanning && looks.length < LOOKS) {
+      await new Promise((r) => setTimeout(r, 130));
+      const target = S.detector.current(250);
+      const look = target && describe(video, target);
+      if (!look) {
+        if (performance.now() - waitingSince > 1200)
+          say("Hold the phone out so your head and top are both in the picture.");
+        continue;
+      }
+      waitingSince = performance.now();
+      looks.push(look);
+      say("Hold still…");
+      $("scan-bar").style.width = `${(looks.length / LOOKS) * 100}%`;
+    }
+    if (S.scanning) {
+      const me = average(looks);
+      const reply = await post({ act: "enroll", emb: encode(me), tint: me.tint });
+      saved = !!reply.enrolled;
+      if (saved) sfx.kill();
+    }
+  } catch (e) {
+    notice(e?.message || "Could not scan. Try again.");
+  }
+  S.scanning = false;
+  try {
+    await startCamera(video, "environment"); // back to the camera you aim with
+  } catch (e) {
+    notice("Could not switch back to the main camera. Reload the page.");
+  }
+  show(back);
+  return saved;
+}
+
 // ------------------------------------------------------------------ rooms and invites
 // A room is just a short code in the address after #. Creating one makes a fresh code;
 // opening someone's link puts you in theirs.
@@ -300,11 +369,11 @@ function renderLobby() {
   $("lobby-link").textContent = inviteLink();
   const list = $("lobby-players");
   list.textContent = "";
-  const players = S.server?.players || [{ id: S.id, name: S.name, color: S.color }];
+  const players = S.server?.players || [{ id: S.id, name: S.name, tint: null }];
   for (const p of players) {
     const li = document.createElement("li");
     const dot = document.createElement("i");
-    dot.style.background = rgb(p.color);
+    dot.style.background = rgb(p.tint); // the colour their own scan found on their top
     li.append(dot, p.name);
     if (p.id === S.id) li.className = "me";
     list.appendChild(li);
@@ -360,11 +429,21 @@ function toScreen(p) {
 // Works out which opponent the person in view is, a few times a second.
 function identify(target) {
   const now = performance.now();
-  if (now - S.guessAt < 200) return S.guess;
+  if (now - S.guessAt < 150) return S.guess;
+  if (now - S.guessAt > 800) S.scores = {}; // lost sight of them: start the judgement afresh
   S.guessAt = now;
   const standing = others().filter((p) => p.alive);
-  const seen = standing.length > 1 ? sampleTorso(video, target) : null;
-  return (S.guess = pickTarget(seen, standing));
+  // two players: it can only be the other one. More: match what the camera sees to their scans.
+  if (others().length <= 1) return (S.guess = standing[0] || null);
+  const seen = describe(video, target);
+  let best = null;
+  for (const p of standing) {
+    const score = matchPlayer(seen, [p], 0)?.score ?? 0;
+    // averaged over the last few looks so one odd frame does not swap the name
+    S.scores[p.id] = (S.scores[p.id] ?? score) * 0.6 + score * 0.4;
+    if (!best || S.scores[p.id] > S.scores[best.id]) best = p;
+  }
+  return (S.guess = best && S.scores[best.id] >= MIN_SCORE ? best : null);
 }
 function aim() {
   const target = S.detector?.current();
@@ -551,38 +630,6 @@ $("name").addEventListener("change", () => {
     /* not saved */
   }
 });
-// colour swatches: "what top are you wearing?"
-for (const [name, value] of Object.entries(SWATCHES)) {
-  const label = document.createElement("label");
-  const input = document.createElement("input");
-  input.type = "radio";
-  input.name = "color";
-  input.value = name;
-  const dot = document.createElement("span");
-  dot.style.background = `rgb(${value.join(",")})`;
-  dot.title = name;
-  label.append(input, dot);
-  $("colors").appendChild(label);
-}
-{
-  let saved = "grey";
-  try {
-    saved = localStorage.getItem("house-tag-color") || saved;
-  } catch (e) {
-    /* no saved colour */
-  }
-  const pick = /** @type {HTMLInputElement} */ (
-    document.querySelector(`#colors input[value="${saved in SWATCHES ? saved : "grey"}"]`)
-  );
-  pick.checked = true;
-}
-$("colors").addEventListener("change", (e) => {
-  try {
-    localStorage.setItem("house-tag-color", /** @type {HTMLInputElement} */ (e.target).value);
-  } catch (err) {
-    /* not saved */
-  }
-});
 // arriving by invite link puts you in that room; otherwise you create one
 S.room = roomFromAddress();
 refreshMenu();
@@ -597,6 +644,8 @@ $("fresh").addEventListener("click", () => {
   refreshMenu();
 });
 $("share").addEventListener("click", invite);
+$("rescan").addEventListener("click", selfScan);
+$("scan-cancel").addEventListener("click", () => (S.scanning = false));
 if (!isSecureContext)
   notice(
     "This page is not on https, so the phone will refuse the camera. Use the https address the server printed.",

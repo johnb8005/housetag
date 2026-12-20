@@ -1,9 +1,15 @@
 import { beforeEach, expect, test } from "bun:test";
-import { handle, rooms, RULES } from "../game.ts";
+import { EMBEDDING_LENGTH, handle, profiles, rooms, RULES } from "../game.ts";
 
 const T0 = 1_000_000;
-const post = (id: string, at = T0, extra: object = {}) =>
-  handle({ id, room: "test", name: id, ...extra }, at) as any;
+const EMB = Array.from({ length: EMBEDDING_LENGTH }, (_, i) => (i % 15 === 3 ? 1 : 0));
+const enroll = (id: string, emb: unknown = EMB, tint: unknown = [200, 40, 40]) =>
+  handle({ id, act: "enroll", emb, tint }) as any;
+// most tests are about the match, so players arrive already scanned
+const post = (id: string, at = T0, extra: object = {}) => {
+  if (!profiles.has(id)) enroll(id);
+  return handle({ id, room: "test", name: id, ...extra }, at) as any;
+};
 const player = (state: any, id: string) => state.players.find((p: any) => p.id === id);
 function startedMatch(...ids: string[]) {
   for (const id of ids) post(id);
@@ -12,14 +18,50 @@ function startedMatch(...ids: string[]) {
   for (const id of ids) post(id, t); // every phone keeps polling
   return t;
 }
-beforeEach(() => rooms.clear());
+beforeEach(() => {
+  rooms.clear();
+  profiles.clear();
+});
+
+test("nobody joins a room until they have scanned themselves", () => {
+  expect(handle({ id: "ana", room: "test", name: "ana" }, T0)).toEqual({ needScan: true });
+  expect(handle({ id: "ana", act: "profile" })).toEqual({ enrolled: false });
+  expect(enroll("ana")).toEqual({ enrolled: true });
+  expect(handle({ id: "ana", act: "profile" })).toEqual({ enrolled: true });
+  expect((handle({ id: "ana", room: "test", name: "ana" }, T0) as any).players).toHaveLength(1);
+});
+
+test("a scan is stored centrally against its sender and shown to the whole room", () => {
+  enroll("ana", EMB, [10, 120, 250]);
+  post("ana");
+  const seenByBeto = post("beto");
+  expect(player(seenByBeto, "ana")).toMatchObject({ emb: EMB, tint: [10, 120, 250] });
+  // it outlives the room, and scanning again replaces it for everyone
+  rooms.clear();
+  const again = EMB.map((v) => 1 - v);
+  enroll("ana", again);
+  post("ana");
+  expect(player(post("beto"), "ana").emb).toEqual(again);
+});
+
+test("a malformed scan is refused", () => {
+  expect(enroll("x", [1, 2, 3])).toEqual({ error: "bad embedding" });
+  expect(enroll("x", "nope")).toEqual({ error: "bad embedding" });
+  expect(enroll("x", new Array(EMBEDDING_LENGTH).fill(0))).toEqual({ error: "bad embedding" });
+  expect(enroll("x", new Array(EMBEDDING_LENGTH).fill("a"))).toEqual({ error: "bad embedding" });
+  expect(profiles.has("x")).toBe(false);
+  // out-of-range numbers are clamped rather than trusted
+  enroll("y", new Array(EMBEDDING_LENGTH).fill(7), [999, -5, 12.6]);
+  expect(profiles.get("y")).toEqual({
+    emb: new Array(EMBEDDING_LENGTH).fill(1),
+    tint: [255, 0, 13],
+  });
+});
 
 test("joining puts you in front of everyone straight away", () => {
-  expect(post("ana", T0, { color: "red" }).players).toHaveLength(1);
+  expect(post("ana").players).toHaveLength(1);
   post("beto");
-  const seenByAna = post("ana");
-  expect(seenByAna.players.map((p: any) => p.name)).toEqual(["ANA", "BETO"]);
-  expect(player(seenByAna, "ana").color).toBe("red");
+  expect(post("ana").players.map((p: any) => p.name)).toEqual(["ANA", "BETO"]);
   expect(post("cy").players).toHaveLength(3);
 });
 
@@ -129,13 +171,14 @@ test("leaving takes you out of everyone's list", () => {
   expect(post("ana").players).toHaveLength(1);
 });
 
-test("names and colours are cleaned up", () => {
-  const s = post("x", T0, { name: "<b>zé  da silva longname</b>", color: "plaid" });
-  expect(s.players[0]).toMatchObject({ name: "BZÉ  DA SILV", color: "grey" });
+test("names are cleaned up", () => {
+  const s = post("x", T0, { name: "<b>zé  da silva longname</b>" });
+  expect(s.players[0]).toMatchObject({ name: "BZÉ  DA SILV" });
   expect(post("y", T0, { name: "   " }).players[1].name).toBe("PLAYER");
 });
 
 test("rooms are separate games", () => {
+  for (const id of ["ana", "beto", "cy"]) enroll(id);
   handle({ id: "ana", room: "abcde", name: "ana" }, T0);
   const other = handle({ id: "beto", room: "fghjk", name: "beto" }, T0) as any;
   expect(other).toMatchObject({ room: "FGHJK" });

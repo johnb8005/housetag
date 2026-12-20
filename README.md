@@ -7,10 +7,10 @@ or more players).
 
 | Aiming at another player                                           | Getting hit                                        | Result                                             |
 | ------------------------------------------------------------------ | -------------------------------------------------- | -------------------------------------------------- |
-| ![Crosshair locked on a player](docs/screenshots/06-on-target.png) | ![Red flash when hit](docs/screenshots/07-hit.png) | ![Victory screen](docs/screenshots/10-victory.png) |
+| ![Crosshair locked on a player](docs/screenshots/07-on-target.png) | ![Red flash when hit](docs/screenshots/08-hit.png) | ![Victory screen](docs/screenshots/11-victory.png) |
 
 The screenshots are staged: a drawn room and stand-in figure play the camera so CI can make them.
-All eleven are in `docs/screenshots/`.
+All twelve are in `docs/screenshots/`.
 
 ## Run it
 
@@ -24,13 +24,18 @@ bun server.ts
 The server prints an `https://192.168.x.x:3000` address. Open it on your phone (same Wi-Fi as the
 computer). The certificate is self-signed, so each phone warns once: Advanced, Proceed.
 
-1. Type a name, tap the colour closest to the top you are wearing, and tap **Create room**.
-2. Tap **Invite players**. Your phone's share sheet opens with the room link; send it however
+1. Type a name and tap **Create room**.
+2. **Scan yourself.** The selfie camera comes on; hold the phone out so your head and top are in
+   the picture and keep still for a couple of seconds. That scan is how every other phone will
+   know it's you. You do it once; the server remembers it for later rooms.
+3. Tap **Invite players**. Your phone's share sheet opens with the room link; send it however
    you like. (Where there is no share sheet the link is copied instead, and it is always shown
    under the buttons.)
-3. The others open the link, pick a name and colour, and tap **Join room**. They appear in
-   everyone's lobby straight away.
-4. Anyone taps **Start match** once two or more are in. Latecomers drop into the running match.
+4. The others open the link, pick a name, tap **Join room** and scan themselves. They appear in
+   everyone's lobby straight away, each with the colour their scan found.
+5. Anyone taps **Start match** once two or more are in. Latecomers drop into the running match.
+
+Changed your top? **Scan yourself again** in the lobby.
 
 **Practice** runs alone: anyone the camera sees is a target.
 
@@ -64,12 +69,15 @@ name over the target's head says who the game thinks it is. The button top left 
 ## How it works
 
 - `server.ts`: Bun server. Serves the files and makes the https certificate.
-- `game.ts`: match rules. Keeps health and score for every player. Phones poll `/api` about
+- `game.ts`: match rules and the central store of player scans. Keeps health and score for every player. Phones poll `/api` about
   7 times a second, so there is nothing to keep connected and a new player shows up within a blink.
 - `public/detect.js`: opens the back camera and runs MediaPipe Pose on the phone to find the
   person in view, then turns the skeleton into a head circle, torso and limbs to test shots against.
-- `public/identify.js`: decides which player that person is. With two players it is the other one.
-  With more, it compares the colour of the torso in view with the colours players picked.
+- `public/identify.js`: who is that? Your self-scan becomes an appearance embedding: 45 numbers
+  describing the colours of your chest, waist and thighs. The server stores it against your
+  player id and hands it to every phone in your room. In a match, the person in the crosshair
+  gets the same treatment and is matched against the players still standing. Someone who
+  matches nobody (a bystander) can't be hit.
 - `public/gun.js`: the Three.js layer over the camera (blaster, muzzle flash, beams).
 - `public/main.js`: match flow, HUD, trigger. `public/style.css`: the look.
 
@@ -83,16 +91,18 @@ Bun does all of it; there is no tsc, Prettier or ESLint here.
 bun fmt              # format everything (settings in bunfig.toml)
 bun check            # type-check server.ts, game.ts, tests, scripts (strict)
 bun check -p public  # type-check the browser JavaScript
-bun test             # match rules, hit detection, colour matching
+bun test             # match rules, hit detection, player recognition
 bun run ci           # all of the above, as CI runs them
 bun run screenshots  # replay a staged three-phone match in headless Chromium
 ```
 
 `bun run screenshots` needs a Chromium: `bunx playwright install chromium` once, or set
-`CHROME_PATH` to a Chrome you already have. GitHub Actions (`.github/workflows/ci.yml`) runs the
-checks on every push and pull request, then makes the screenshots and uploads them as an artifact.
-When that is green on `main`, it tags the commit `x.y.z+1` (starting from the version in
+`CHROME_PATH` to a Chrome you already have.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs format, types and tests on every push and pull
+request. When that is green on `main`, it tags the commit `x.y.z+1` (starting from the version in
 `package.json`) and pushes the image to `ghcr.io/johnb8005/housetag` for amd64 and arm64.
+The screenshot run is a separate workflow you start by hand from the Actions tab.
 
 ## Tuning
 
@@ -101,12 +111,16 @@ When that is green on `main`, it tags the commit `x.y.z+1` (starting from the ve
   or `docker run -e RESPAWN_MS=5000 ...`.
 - Magazine, fire rate, reload time: `RULES` at the top of `public/main.js`.
 - Hit box generosity: limb widths in `LIMBS` (`detect.js`) and the `pad` value in `aim()`.
-- Colour choices: `SWATCHES` in `public/identify.js` and `COLORS` in `game.ts` (a test keeps them in step).
+- How sure a match must be: `MIN_SCORE` in `public/identify.js` (lower = more forgiving, more mix-ups).
 
 ## Limits worth knowing
 
-- With three or more players, who you hit is a guess from shirt colour. Two players in similar
-  tops will take each other's hits, and odd lighting can fool it. Different colours work best.
+- Recognition goes by clothes, not faces (phones cover faces here). Two players dressed alike
+  will take each other's hits, and a scan made in very different light can miss. With exactly two
+  players it is skipped: the person in view is taken to be the other player.
+- The embedding is hand-built from colour histograms, not a trained neural network. It is small,
+  fast and needs no download, but it is less discerning than a learned one would be.
+- Scans live in the server's memory. Restart the server and everyone scans again.
 - The detector follows one person at a time, the most prominent one in view.
 - It needs to see a head and shoulders. Someone fully behind cover, in the dark, or far across
   a big room can't be hit, which is rather the point of hiding.

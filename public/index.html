@@ -59,16 +59,12 @@
         <div class="kicker">Free for all · up to 8 players</div>
         <p>
           Point your phone at another player and pull the trigger. Two body shots or one headshot
-          tags them out.
+          tags them out. You scan yourself once so the others' phones know who you are.
         </p>
         <form id="join" autocomplete="off">
           <label
             >Name <input id="name" maxlength="12" placeholder="PLAYER" enterkeyhint="done"
           /></label>
-          <fieldset>
-            <legend>Your top</legend>
-            <div id="colors"></div>
-          </fieldset>
         </form>
         <p id="notice" role="status"></p>
         <button id="play" class="cta">Create room</button
@@ -87,6 +83,21 @@
         ><button id="go" class="cta ghost" disabled>Start match</button
         ><button id="leave" class="cta ghost">Leave</button>
         <p id="lobby-link"></p>
+        <button id="rescan" class="link-button">Changed your top? Scan yourself again</button>
+      </div>
+    </section>
+
+    <section id="scan" class="screen">
+      <div>
+        <div class="kicker plain">Step 1</div>
+        <h1>Scan yourself</h1>
+        <p id="scan-status" role="status"></p>
+        <div id="scan-track"><div id="scan-bar"></div></div>
+        <p class="fine">
+          This is how other phones will know it's you. It looks at your clothes, not your face, and
+          is kept on the game server until it restarts.
+        </p>
+        <button id="scan-cancel" class="cta ghost">Cancel</button>
       </div>
     </section>
 

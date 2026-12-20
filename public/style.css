@@ -598,7 +598,92 @@ input:focus-visible {
   box-shadow: 0 0 40px rgba(33, 64, 255, 0.6);
 }
 
-/* ---- colour swatches, lobby chips, crowded podiums */
+/* ---- lobby chips, crowded podiums */
+#lobby-players li {
+  padding: 6px 16px 7px;
+  border-radius: 4px;
+  background: rgba(120, 134, 200, 0.3);
+  font-size: 22px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.1em;
+}
+#lobby-players li.me {
+  background: var(--blue);
+}
+
+#end {
+  background:
+    linear-gradient(115deg, transparent 0 58%, rgba(70, 90, 255, 0.16) 58% 74%, transparent 74%),
+    linear-gradient(115deg, transparent 0 12%, rgba(70, 90, 255, 0.1) 12% 22%, transparent 22%),
+    radial-gradient(ellipse at 50% 30%, #232a8f 0%, var(--indigo) 70%);
+}
+#podium {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: min(22px, 3vh);
+}
+.place {
+  max-width: 170px;
+}
+.place svg {
+  height: min(64px, 11vh);
+  max-width: 80%;
+  fill: #0a0b1c;
+  stroke: rgba(140, 160, 255, 0.5);
+  stroke-width: 1;
+}
+.who {
+  margin: 8px 0 6px;
+  font-weight: 800;
+  font-style: italic;
+  font-size: 17px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+.you {
+  background: var(--green);
+  color: #04210f;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  padding: 1px 6px 2px;
+  border-radius: 3px;
+  font-style: normal;
+}
+.block {
+  display: grid;
+  place-items: center;
+  font-size: min(54px, 11vh);
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1;
+}
+.block small {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-style: normal;
+  opacity: 0.85;
+}
+#podium .second .block {
+  height: min(96px, 19vh);
+  background: rgba(120, 134, 200, 0.28);
+}
+#podium .first .block {
+  height: min(132px, 27vh);
+  background: var(--blue);
+  box-shadow: 0 0 40px rgba(33, 64, 255, 0.6);
+}
+
+/* ---- lobby chips, crowded podiums */
 #join fieldset {
   border: 0;
   padding: 0;
@@ -680,4 +765,62 @@ input:focus-visible {
   word-break: break-all;
   -webkit-user-select: all;
   user-select: all;
+}
+
+/* ---- scanning yourself */
+#cam.selfie {
+  transform: scaleX(-1);
+}
+#scan {
+  background: linear-gradient(
+    180deg,
+    rgba(9, 10, 26, 0.72),
+    rgba(9, 10, 26, 0.15) 38%,
+    rgba(9, 10, 26, 0.15) 55%,
+    rgba(9, 10, 26, 0.8)
+  );
+  place-items: start center;
+}
+#scan h1 {
+  font-size: clamp(34px, min(10vmin, 12vh), 72px);
+}
+#scan-track {
+  width: min(280px, 70vw);
+  height: 8px;
+  margin: 14px auto 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.28);
+  overflow: hidden;
+}
+#scan-bar {
+  width: 0;
+  height: 100%;
+  background: #fff;
+  transition: width 0.12s linear;
+}
+.screen p.fine {
+  font-size: 14px;
+  opacity: 0.75;
+}
+.link-button {
+  display: block;
+  margin: 10px auto 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-decoration: underline;
+  opacity: 0.8;
+  padding: 6px 10px;
+}
+#scan > div {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+#scan .fine {
+  margin-top: auto;
+}
+#scan #scan-cancel {
+  margin-left: 0;
 }

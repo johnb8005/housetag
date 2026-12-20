@@ -14,14 +14,17 @@ export const RULES = {
   countdownMs: rule("COUNTDOWN_MS", 3500),
   staleMs: rule("STALE_MS", 6000),
 };
-// Players say what colour top they are wearing; with three or more players that is how a phone
-// guesses which of them it just hit. Keep in step with SWATCHES in public/identify.js.
-export const COLORS = ["black", "white", "grey", "red", "yellow", "green", "blue", "pink"];
+// How phones tell players apart: every player scans themselves once (selfie camera), which
+// produces an appearance embedding (see public/identify.js). It is kept here, centrally, against
+// the player's id, and handed to every phone in their room. It outlives rooms, so you scan once
+// per outfit, not once per game. Held in memory only: a server restart forgets everyone.
+export const EMBEDDING_LENGTH = 45;
+export type Profile = { emb: number[]; tint: number[] | null };
+export const profiles = new Map<string, Profile>();
 
 export type Player = {
   id: string;
   name: string;
-  color: string;
   hp: number;
   score: number;
   alive: boolean;
@@ -65,6 +68,14 @@ function push(room: Room, e: Omit<GameEvent, "n">) {
   if (room.events.length > 80) room.events.shift();
 }
 
+function cleanNumbers(value: unknown, length: number, max: number, precision: number) {
+  if (!Array.isArray(value) || value.length !== length) return null;
+  const out = value.map(
+    (v) => Math.round(Math.min(max, Math.max(0, Number(v))) * precision) / precision,
+  );
+  return out.every(Number.isFinite) ? out : null;
+}
+
 export function handle(body: any, now = Date.now()) {
   const id = String(body.id || "").slice(0, 40);
   const code =
@@ -73,6 +84,16 @@ export function handle(body: any, now = Date.now()) {
       .replace(/[^A-Z0-9]/g, "")
       .slice(0, 8) || "HOME";
   if (!id) return { error: "missing id" };
+
+  // Your own scan of yourself. Only ever stored against the id that sent it.
+  if (body.act === "enroll") {
+    const emb = cleanNumbers(body.emb, EMBEDDING_LENGTH, 1, 1000);
+    if (!emb || !emb.some((v) => v > 0)) return { error: "bad embedding" };
+    profiles.set(id, { emb, tint: cleanNumbers(body.tint, 3, 255, 1) });
+    return { enrolled: true };
+  }
+  if (body.act === "profile") return { enrolled: profiles.has(id) };
+  if (!profiles.has(id)) return { needScan: true }; // nobody plays unidentified
   let room = rooms.get(code);
   if (!room) {
     room = {
@@ -101,7 +122,6 @@ export function handle(body: any, now = Date.now()) {
     me = {
       id,
       name: "PLAYER",
-      color: "grey",
       hp: 100,
       score: 0,
       alive: true,
@@ -118,7 +138,6 @@ export function handle(body: any, now = Date.now()) {
         .trim()
         .slice(0, 12)
         .toUpperCase() || "PLAYER";
-  if (COLORS.includes(body.color)) me.color = body.color;
 
   if (
     body.act === "start" &&
@@ -163,7 +182,8 @@ export function handle(body: any, now = Date.now()) {
     players: [...room.players.values()].map((p) => ({
       id: p.id,
       name: p.name,
-      color: p.color,
+      emb: profiles.get(p.id)?.emb ?? null,
+      tint: profiles.get(p.id)?.tint ?? null,
       hp: p.hp,
       score: p.score,
       alive: p.alive,

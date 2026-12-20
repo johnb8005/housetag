@@ -15,7 +15,10 @@ const URL = `http://localhost:${PORT}/`;
 mkdirSync(OUT, { recursive: true });
 
 // ---- the stand-in for camera and detector; runs inside the page before the game loads
-function stage() {
+function stage(tops: { self: string; other: string }) {
+  // the selfie camera shows this player's own top, the back camera someone else's
+  const view = { top: tops.other, person: true };
+  (window as any).__stage = view;
   const W = 1280;
   const H = 720;
   // where the figure's joints are, in camera pixels (pose model landmark numbers)
@@ -108,7 +111,7 @@ function stage() {
     g.fill();
     line([23, 25, 27], 36, "#56698a");
     line([24, 26, 28], 36, "#56698a");
-    g.fillStyle = "#19a7a0";
+    g.fillStyle = view.top;
     g.beginPath();
     g.roundRect(588, 296, 104, 190, 26);
     g.fill();
@@ -133,7 +136,11 @@ function stage() {
   draw();
   setInterval(draw, 100); // keeps frames flowing so the video element stays live
   const media = navigator.mediaDevices ?? ((navigator as any).mediaDevices = {});
-  media.getUserMedia = async () => canvas.captureStream(15);
+  media.getUserMedia = async (constraints: any) => {
+    view.top = constraints?.video?.facingMode?.ideal === "user" ? tops.self : tops.other;
+    draw();
+    return canvas.captureStream(15);
+  };
 
   const landmarks = Array.from({ length: 33 }, (_, i) => {
     const p = joints[i];
@@ -149,7 +156,7 @@ function stage() {
     }
     async initialize() {}
     async send() {
-      this.callback({ poseLandmarks: landmarks });
+      this.callback(view.person ? { poseLandmarks: landmarks } : {});
     }
     close() {}
   };
@@ -187,7 +194,7 @@ const browser = await chromium.launch({
 });
 async function phone(
   name: string,
-  color: string,
+  tops: { self: string; other: string },
   viewport: { width: number; height: number },
   invite = URL,
 ) {
@@ -202,10 +209,9 @@ async function phone(
     throw e;
   });
   await page.route("**/mp/pose.js", (r) => r.fulfill({ contentType: "text/javascript", body: "" }));
-  await page.addInitScript(stage);
+  await page.addInitScript(stage, tops);
   await page.goto(invite);
   await page.fill("#name", name);
-  await page.click(`#colors label:has(input[value="${color}"]) span`);
   await page.evaluate(() => document.fonts.ready);
   return page;
 }
@@ -236,34 +242,49 @@ const fire = (page: Page) =>
 // ---- the match
 try {
   await serverReady();
-  // Ana creates a room; the others arrive by her invite link.
-  // The stand-in figure wears teal, so each phone takes it for its green-ish opponent.
-  const ana = await phone("Ana", "blue", { width: 844, height: 390 }); // held sideways
+  // Ana creates a room; the others arrive by her invite link. Each scans themselves on the way
+  // in, and from then on the phones tell them apart by those scans: Ana wears blue, Beto teal,
+  // Cy red, and each back camera is pointed at the player named in "other".
+  const TEAL = "#19a7a0";
+  const BLUE = "#2c5ccc";
+  const RED = "#cd2d32";
+  const ana = await phone("Ana", { self: BLUE, other: TEAL }, { width: 844, height: 390 });
   await shot(ana, "01-menu");
   await ana.click("#play");
+  // pause her scan half way so it can be photographed
+  await ana.waitForFunction(
+    () => parseFloat(document.getElementById("scan-bar")!.style.width) >= 50,
+  );
+  await ana.evaluate(() => ((window as any).__stage.person = false));
+  await ana.waitForTimeout(300);
+  await ana.evaluate(() => (document.getElementById("scan-status")!.textContent = "Hold still…"));
+  await shot(ana, "02-scan-yourself");
+  await ana.evaluate(() => ((window as any).__stage.person = true));
   await ana.waitForFunction(() => window.__tag.S.server?.players.length === 1);
   await ana.waitForTimeout(400);
-  await shot(ana, "02-room-created");
+  await shot(ana, "03-room-created");
   const link = await ana.evaluate(() => document.getElementById("lobby-link")!.textContent!);
 
-  const beto = await phone("Beto", "green", { width: 390, height: 780 }, link); // held upright
-  await shot(beto, "03-invited");
-  const cy = await phone("Cy", "red", { width: 844, height: 390 }, link);
+  const beto = await phone("Beto", { self: TEAL, other: BLUE }, { width: 390, height: 780 }, link);
+  await shot(beto, "04-invited");
+  const cy = await phone("Cy", { self: RED, other: BLUE }, { width: 844, height: 390 }, link);
   await Promise.all([beto.click("#play"), cy.click("#play")]);
   await ana.waitForFunction(() => window.__tag.S.server?.players.length === 3);
-  await beto.waitForFunction(() => window.__tag.S.server?.players.length === 3);
+  await beto.waitForFunction(() => window.__tag.S.server?.players.length === 3, null, {
+    timeout: 90_000,
+  });
   await ana.waitForTimeout(400);
-  await shot(ana, "04-lobby");
+  await shot(ana, "05-lobby");
 
   await ana.click("#go");
   await phase(beto, "countdown");
   await beto.waitForTimeout(250);
-  await shot(beto, "05-countdown");
+  await shot(beto, "06-countdown");
 
   await Promise.all([phase(ana, "play"), phase(beto, "play")]);
   await ana.waitForSelector("#cross.locked");
   await ana.waitForTimeout(500);
-  await shot(ana, "06-on-target");
+  await shot(ana, "07-on-target");
 
   await fire(ana); // first body shot: Beto drops to 50
   await beto.waitForFunction(() => window.__tag.S.server?.players.some((p: any) => p.hp === 50));
@@ -273,13 +294,13 @@ try {
     hurt.style.transition = "none";
     hurt.style.opacity = "0.6";
   });
-  await shot(beto, "07-hit");
+  await shot(beto, "08-hit");
   await beto.evaluate(() => (document.getElementById("hurt")!.style.opacity = "0"));
 
   await fire(ana); // second one tags him out
-  await shot(ana, "08-damage");
+  await shot(ana, "09-damage");
   await meAlive(beto, false);
-  await shot(beto, "09-tagged-out");
+  await shot(beto, "10-tagged-out");
 
   // Finish the match: Ana tags Cy (who never comes into view, so straight through the server),
   // then Beto once more when he is back.
@@ -295,8 +316,8 @@ try {
   }
   await Promise.all([phase(ana, "over"), phase(beto, "over")]);
   await ana.waitForTimeout(400);
-  await shot(ana, "10-victory");
-  await shot(beto, "11-defeat");
+  await shot(ana, "11-victory");
+  await shot(beto, "12-defeat");
 } finally {
   await browser.close();
   server.kill();

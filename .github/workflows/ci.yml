@@ -29,29 +29,10 @@ jobs:
       - name: Tests
         run: bun test
 
-  screenshots:
-    name: Screenshots
-    needs: check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-      - run: bunx playwright install --with-deps chromium
-      - name: Play a staged match and capture each screen
-        run: bun run screenshots
-      - uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: docs/screenshots/*.png
-          if-no-files-found: error
-
   release:
     name: Tag and publish image
-    # only once everything above is green, and only for main
-    needs: [check, screenshots]
+    # only once the checks are green, and only for main
+    needs: check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
