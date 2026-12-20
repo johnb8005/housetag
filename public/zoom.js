@@ -33,8 +33,12 @@ export function createZoomPolicy() {
   let searchAt = 0;
   let offAimSince = 0;
   let lastAimProbe = -Infinity;
-  let noTighterUntil = -Infinity;
+  let noTighterUntil = -Infinity; // no trial looks closer in before this time
+  let noZoomInUntil = -Infinity; // no moving closer at all before this time (it keeps bouncing back)
+  let bounceMs = RETRY_TIGHTER_MS;
   let retryMs = RETRY_TIGHTER_MS; // doubles each time a closer look fails for the same person
+  let looks = 0;
+  let zoomedInAt = -10; // which look last moved closer
   // a probe is one trial look at the next tighter level: { back: level to return to, kind }
   let probe = null;
 
@@ -46,6 +50,7 @@ export function createZoomPolicy() {
     },
     // found: null, or { box, onAim } for the person the last look saw. now: milliseconds.
     report(found, now = 0) {
+      looks++;
       const z = LEVELS[level];
       const box = found?.box;
       const fill = box ? Math.max(box.x1 - box.x0, box.y1 - box.y0) / z : 0;
@@ -72,8 +77,8 @@ export function createZoomPolicy() {
           let nextLevel = SEARCH[searchAt++ % SEARCH.length];
           if (nextLevel === level) nextLevel = SEARCH[searchAt++ % SEARCH.length]; // just tried that one
           level = nextLevel;
-          noTighterUntil = -Infinity;
-          retryMs = RETRY_TIGHTER_MS;
+          noTighterUntil = noZoomInUntil = -Infinity;
+          retryMs = bounceMs = RETRY_TIGHTER_MS;
         }
         return;
       }
@@ -82,11 +87,23 @@ export function createZoomPolicy() {
         level--;
         offAimSince = 0;
         noTighterUntil = now + RETRY_TIGHTER_MS; // we just came from there
+        if (looks - zoomedInAt <= 2) {
+          // moved in and straight back out: that zoom doesn't suit this person, so stop trying for
+          // a while, and longer each time (each change of zoom costs an extra look)
+          noZoomInUntil = now + bounceMs;
+          bounceMs = Math.min(bounceMs * 2, 30000);
+        }
         return;
       }
       const tighter = level + 1 < LEVELS.length ? LEVELS[level + 1] : 0;
-      if (tighter && inside(box, crop(tighter), 0.06 * tighter) && fill < TOO_SMALL) {
+      if (
+        tighter &&
+        now >= noZoomInUntil &&
+        fill < TOO_SMALL &&
+        inside(box, crop(tighter), 0.06 * tighter)
+      ) {
         level++; // plainly small: zoom in and stay
+        zoomedInAt = looks;
         offAimSince = 0;
         return;
       }

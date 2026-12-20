@@ -16,8 +16,7 @@ export async function startCamera(video, facing = "environment") {
   old?.getTracks().forEach((t) => t.stop());
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
-    // full HD if the phone offers it: the detector zooms into the middle, so pixels there matter
-    video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+    video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
   });
   video.srcObject = stream;
   video.classList.toggle("selfie", facing === "user"); // mirrored, like every selfie preview
@@ -156,7 +155,9 @@ export async function createDetector(source, { autostart = true } = {}) {
     running: true,
     error: null,
   };
-  const policy = createZoomPolicy();
+  // ?zoom=off in the address pins the detector to the whole picture, for comparing on a real phone
+  const noZoom = typeof location !== "undefined" && /[?&]zoom=off\b/.test(location.search);
+  const policy = noZoom ? { next: () => 1, report() {} } : createZoomPolicy();
   const feed = document.createElement("canvas");
   const feedCtx = feed.getContext("2d");
   const pose = new Pose({ locateFile: (f) => `/mp/${f}` });
@@ -175,13 +176,27 @@ export async function createDetector(source, { autostart = true } = {}) {
 
   // One look: hand the model the middle of the frame at the zoom the policy asks for.
   let lastZoom = 0;
+  let following = false; // the model found someone in the last picture and will look there first
+  const blank = document.createElement("canvas");
+  blank.width = 64;
+  blank.height = 36;
+  const blankCtx = blank.getContext("2d");
+  blankCtx.fillStyle = "#777";
+  blankCtx.fillRect(0, 0, 64, 36);
   state.step = async function step() {
     const w = source.videoWidth || source.width;
     const h = source.videoHeight || source.height;
     if (!w || !h) return null;
     const zoom = policy.next();
     if (zoom !== lastZoom) {
-      if (lastZoom) pose.reset(); // its frame-to-frame tracking means nothing across a zoom change
+      // The model follows a person from one picture to the next by where they were. After a zoom
+      // change that position means nothing, so it is shown an empty picture first: it lets go and
+      // looks afresh. (pose.reset() also does that, but restarts the whole model, which makes the
+      // next look about five times slower. Never call it here.)
+      if (following) {
+        landmarks = null;
+        await pose.send({ image: blank });
+      }
       lastZoom = zoom;
     }
     const cw = w * zoom;
@@ -198,6 +213,7 @@ export async function createDetector(source, { autostart = true } = {}) {
     feedCtx.drawImage(source, x0, y0, cw, ch, 0, 0, fw, fh);
     landmarks = null;
     await pose.send({ image: feed });
+    following = !!landmarks;
     state.looks++;
     let target = null;
     if (landmarks) {

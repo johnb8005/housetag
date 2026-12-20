@@ -158,3 +158,30 @@ test("a lone player off to the side is tracked, with only brief checks of the mi
   expect(misses).toBeGreaterThan(0); // it does look, now and then
   expect(misses).toBeLessThanOrEqual(8); // but mostly keeps the name tag up
 });
+
+test("a zoom that keeps bouncing straight back is given up on for a while", () => {
+  // Seen on real footage: someone behind a counter looks small from afar, but close up the model
+  // imagines the rest of their body running off the picture, so it backs out again.
+  const policy = createZoomPolicy();
+  const trueBox = person(0.5, 0.5, 0.2);
+  let changes = 0;
+  let last = policy.next();
+  for (let i = 0; i < 125; i++) {
+    const zoom = policy.next();
+    if (zoom !== last) changes++;
+    last = zoom;
+    const tall = zoom < 0.5; // at the closer zooms the reported body spills past the edge
+    const box = tall ? { ...trueBox, y1: 0.5 + zoom * 0.6 } : trueBox;
+    policy.report({ box, onAim: true }, i * 80);
+  }
+  // ten seconds of looks: a couple of attempts, not a constant back-and-forth
+  expect(changes).toBeLessThanOrEqual(6);
+});
+
+test("the detector never restarts the pose model between looks", async () => {
+  // pose.reset() makes the following look about five times slower. It once ran on every zoom
+  // change, which is every look while nobody is in view, and the game crawled on real phones.
+  const source = await Bun.file(new URL("../public/detect.js", import.meta.url)).text();
+  const code = source.replace(/\/\/.*$/gm, "");
+  expect(code).not.toContain(".reset(");
+});

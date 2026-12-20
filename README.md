@@ -113,6 +113,9 @@ someone 3 to 4 metres away with only their top half showing above a sofa.
 With two people in view, a small one under the crosshair now wins over a big one at the edge.
 That is one person in one house, measured on a computer: treat it as a direction, not a promise.
 
+If you want to compare on your own phone, add `?zoom=off` to the game's address (for example
+`/play?zoom=off`) to pin the detector to the whole picture.
+
 ## Development
 
 Bun does all of it; there is no tsc, Prettier or ESLint here.

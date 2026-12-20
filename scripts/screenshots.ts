@@ -53,7 +53,8 @@ function stage(tops: { self: string; other: string }) {
     // The real detector is handed the middle of the frame at some zoom and answers in that
     // picture's own coordinates. Work out the zoom from the picture's size and do the same.
     async send({ image }: { image: HTMLCanvasElement }) {
-      if (!view.person || !scene) return this.callback({});
+      // (a tiny picture is the detector's "let go of whoever you were following" frame)
+      if (!view.person || !scene || image.width < 100) return this.callback({});
       const widthAt = (z: number) => Math.round(1280 * z * Math.min(1, 720 / (1280 * z)));
       const z = levels.find((l) => Math.abs(widthAt(l) - image.width) <= 1) ?? 1;
       const poseLandmarks = scene.LANDMARKS.map((q: any) => ({
