@@ -158,7 +158,17 @@ function stage() {
 // ---- helpers
 const server = Bun.spawn(["bun", "server.ts"], {
   cwd: ROOT,
-  env: { ...process.env, HTTP: "1", PORT: String(PORT) },
+  // Slow timings: a screenshot can take ten seconds on a CI runner, and the screen it is
+  // capturing (countdown, tagged out) must still be there when it finishes.
+  env: {
+    ...process.env,
+    HTTP: "1",
+    PORT: String(PORT),
+    COUNTDOWN_MS: "20000",
+    RESPAWN_MS: "30000",
+    STALE_MS: "600000",
+    WIN_SCORE_CROWD: "3",
+  },
   stdout: "ignore",
   stderr: "inherit",
 });
@@ -204,7 +214,7 @@ const shot = async (page: Page, name: string) => {
   console.log("saved", `docs/screenshots/${name}.png`);
 };
 const phase = (page: Page, want: string) =>
-  page.waitForFunction((w) => window.__tag.S.phase === w, want, { timeout: 20_000 });
+  page.waitForFunction((w) => window.__tag.S.phase === w, want, { timeout: 90_000 });
 const meAlive = (page: Page, alive: boolean) =>
   page.waitForFunction(
     (a) => {
@@ -212,7 +222,7 @@ const meAlive = (page: Page, alive: boolean) =>
       return S.server?.players.find((p: any) => p.id === S.id)?.alive === a;
     },
     alive,
-    { timeout: 20_000 },
+    { timeout: 90_000 },
   );
 const fire = (page: Page) =>
   page.evaluate(() => {
@@ -256,21 +266,32 @@ try {
   await shot(ana, "06-on-target");
 
   await fire(ana); // first body shot: Beto drops to 50
-  await beto.waitForFunction(
-    () => Number(getComputedStyle(document.getElementById("hurt")!).opacity) > 0.45,
-  );
+  await beto.waitForFunction(() => window.__tag.S.server?.players.some((p: any) => p.hp === 50));
+  await beto.evaluate(() => {
+    // hold the red flash, which otherwise fades in under a second
+    const hurt = document.getElementById("hurt")!;
+    hurt.style.transition = "none";
+    hurt.style.opacity = "0.6";
+  });
   await shot(beto, "07-hit");
-  await ana.waitForTimeout(700);
+  await beto.evaluate(() => (document.getElementById("hurt")!.style.opacity = "0"));
 
   await fire(ana); // second one tags him out
   await shot(ana, "08-damage");
   await meAlive(beto, false);
   await shot(beto, "09-tagged-out");
 
+  // Finish the match: Ana tags Cy (who never comes into view, so straight through the server),
+  // then Beto once more when he is back.
+  await ana.evaluate(() => {
+    const t = window.__tag;
+    const cy = t.S.server.players.find((p: any) => p.name === "CY");
+    return t.api({ act: "hit", part: "head", target: cy.id });
+  });
+  await meAlive(beto, true);
   while ((await ana.evaluate(() => window.__tag.S.phase)) === "play") {
-    await meAlive(beto, true).catch(() => {});
     await fire(ana);
-    await ana.waitForTimeout(400);
+    await ana.waitForTimeout(500);
   }
   await Promise.all([phase(ana, "over"), phase(beto, "over")]);
   await ana.waitForTimeout(400);

@@ -97,6 +97,8 @@ When that is green on `main`, it tags the commit `x.y.z+1` (starting from the ve
 ## Tuning
 
 - Damage, win scores, respawn time, player limit: `RULES` at the top of `game.ts`.
+  The timings and scores also read environment variables, e.g. `RESPAWN_MS=5000 WIN_SCORE=5 bun server.ts`
+  or `docker run -e RESPAWN_MS=5000 ...`.
 - Magazine, fire rate, reload time: `RULES` at the top of `public/main.js`.
 - Hit box generosity: limb widths in `LIMBS` (`detect.js`) and the `pad` value in `aim()`.
 - Colour choices: `SWATCHES` in `public/identify.js` and `COLORS` in `game.ts` (a test keeps them in step).

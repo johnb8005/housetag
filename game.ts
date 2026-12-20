@@ -2,15 +2,17 @@
 // in the address after #). Phones post here to join, shoot and poll.
 // Nothing runs on a timer: countdowns and respawns are settled whenever a request arrives.
 
+// Each rule can be overridden with an environment variable, e.g. RESPAWN_MS=5000 bun server.ts
+const rule = (name: string, fallback: number) => Number(process.env[name]) || fallback;
 export const RULES = {
-  maxPlayers: 8,
-  winScoreDuel: 3, // two players
-  winScoreCrowd: 5, // three or more
+  maxPlayers: rule("MAX_PLAYERS", 8),
+  winScoreDuel: rule("WIN_SCORE", 3), // two players
+  winScoreCrowd: rule("WIN_SCORE_CROWD", 5), // three or more
   head: 100,
   body: 50,
-  respawnMs: 3000,
-  countdownMs: 3500,
-  staleMs: 6000,
+  respawnMs: rule("RESPAWN_MS", 3000),
+  countdownMs: rule("COUNTDOWN_MS", 3500),
+  staleMs: rule("STALE_MS", 6000),
 };
 // Players say what colour top they are wearing; with three or more players that is how a phone
 // guesses which of them it just hit. Keep in step with SWATCHES in public/identify.js.

@@ -602,4 +602,4 @@ if (!isSecureContext)
     "This page is not on https, so the phone will refuse the camera. Use the https address the server printed.",
   );
 
-window.__tag = { S, aim, fire, reload, enter, gun, show }; // handles for automated checks
+window.__tag = { S, aim, fire, reload, enter, gun, show, api }; // handles for automated checks
