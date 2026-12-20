@@ -9,6 +9,7 @@
     "screenshots": "bun scripts/screenshots.ts"
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
     "@fontsource/barlow-condensed": "^5.3.1",
     "@mediapipe/pose": "0.5.1675469404",
     "three": "0.170.0"

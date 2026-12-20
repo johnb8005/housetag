@@ -176,29 +176,41 @@ const SMALL = 224;
 let scratch = null;
 // Looks at the detected person in the current video frame. target comes from detect.js.
 export function describe(video, target) {
-  if (!target?.joints || !video.videoWidth) return null;
-  const scale = SMALL / video.videoWidth;
-  const h = Math.max(1, Math.round(video.videoHeight * scale));
+  const vw = video.videoWidth || video.width;
+  const vh = video.videoHeight || video.height;
+  if (!target?.joints || !vw) return null;
+  // Read from a close crop around the person, not the whole frame shrunk down: someone far away
+  // is only a few dozen pixels tall and their clothes need all of them.
+  const b = target.box;
+  const pad = target.size * 0.3;
+  const rx = Math.max(0, b.x0 - pad);
+  const ry = Math.max(0, b.y0 - pad);
+  const rw = Math.min(vw, b.x1 + pad) - rx;
+  const rh = Math.min(vh, b.y1 + pad) - ry;
+  if (rw < 4 || rh < 4) return null;
+  const scale = Math.min(1, SMALL / Math.max(rw, rh));
+  const w = Math.max(2, Math.round(rw * scale));
+  const h = Math.max(2, Math.round(rh * scale));
   if (!scratch)
     scratch = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-  if (scratch.canvas.width !== SMALL || scratch.canvas.height !== h) {
-    scratch.canvas.width = SMALL;
+  if (scratch.canvas.width !== w || scratch.canvas.height !== h) {
+    scratch.canvas.width = w;
     scratch.canvas.height = h;
   }
   let frame;
   try {
-    scratch.drawImage(video, 0, 0, SMALL, h);
-    frame = scratch.getImageData(0, 0, SMALL, h).data;
+    scratch.drawImage(video, rx, ry, rw, rh, 0, 0, w, h);
+    frame = scratch.getImageData(0, 0, w, h).data;
   } catch (e) {
     return null;
   }
   const read = (points) => {
     const out = [];
     for (const [x, y] of points) {
-      const px = Math.round(x * scale);
-      const py = Math.round(y * scale);
-      if (px < 0 || py < 0 || px >= SMALL || py >= h) continue;
-      const i = (py * SMALL + px) * 4;
+      const px = Math.round((x - rx) * scale);
+      const py = Math.round((y - ry) * scale);
+      if (px < 0 || py < 0 || px >= w || py >= h) continue;
+      const i = (py * w + px) * 4;
       out.push(frame[i], frame[i + 1], frame[i + 2]);
     }
     return out;

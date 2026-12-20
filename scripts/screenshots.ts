@@ -11,154 +11,37 @@ import { chromium, type Page } from "playwright";
 const ROOT = join(import.meta.dir, "..");
 const OUT = join(ROOT, "docs/screenshots");
 const PORT = 3111;
-const URL = `http://localhost:${PORT}/`;
+const SITE = `http://localhost:${PORT}`;
+const URL = `${SITE}/play`;
+const SHOTS = join(ROOT, "public/shots"); // the four pictures the landing page shows
+mkdirSync(SHOTS, { recursive: true });
 mkdirSync(OUT, { recursive: true });
 
-// ---- the stand-in for camera and detector; runs inside the page before the game loads
+// ---- the stand-in for camera and detector; runs inside the page before the game loads.
+// The room and figure are the same drawing the landing page uses (public/scene.js).
 function stage(tops: { self: string; other: string }) {
   // the back camera shows another player; during the self-scan it shows this player's own clothes
   const view = { top: tops.other, person: true, closeup: "", draw: () => {} };
   (window as any).__stage = view;
-  const W = 1280;
-  const H = 720;
-  // where the figure's joints are, in camera pixels (pose model landmark numbers)
-  const joints: Record<number, [number, number]> = {
-    0: [640, 250],
-    7: [622, 248],
-    8: [658, 248],
-    11: [590, 320],
-    12: [690, 320],
-    13: [572, 398],
-    14: [708, 398],
-    15: [622, 362],
-    16: [658, 362],
-    23: [610, 470],
-    24: [670, 470],
-    25: [606, 570],
-    26: [674, 570],
-    27: [602, 660],
-    28: [678, 660],
-  };
   const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = 1280;
+  canvas.height = 720;
   const g = canvas.getContext("2d")!;
-  const line = (points: number[], width: number, color: string) => {
-    g.strokeStyle = color;
-    g.lineWidth = width;
-    g.lineCap = g.lineJoin = "round";
-    g.beginPath();
-    points.forEach((n, i) => (i ? g.lineTo(...joints[n]!) : g.moveTo(...joints[n]!)));
-    g.stroke();
-  };
-  function draw() {
-    if (view.closeup) {
-      // the phone held close to a piece of clothing: nothing but fabric
-      g.fillStyle = view.closeup;
-      g.fillRect(0, 0, W, H);
-      g.strokeStyle = "rgba(0,0,0,.06)";
-      g.lineWidth = 3;
-      for (let x = -H; x < W; x += 14) {
-        g.beginPath();
-        g.moveTo(x, 0);
-        g.lineTo(x + H, H);
-        g.stroke();
-      }
-      return;
-    }
-    // room
-    const wall = g.createLinearGradient(0, 0, 0, 470);
-    wall.addColorStop(0, "#d9d3c7");
-    wall.addColorStop(1, "#ece7dd");
-    g.fillStyle = wall;
-    g.fillRect(0, 0, W, 470);
-    g.fillStyle = "#f4f2ed";
-    g.fillRect(0, 470, W, 250);
-    g.strokeStyle = "rgba(120,124,132,.35)";
-    g.lineWidth = 2;
-    for (let i = -6; i <= 6; i++) {
-      g.beginPath();
-      g.moveTo(640 + i * 90, 470);
-      g.lineTo(640 + i * 330, 720);
-      g.stroke();
-    }
-    for (const y of [500, 548, 622]) {
-      g.beginPath();
-      g.moveTo(0, y);
-      g.lineTo(W, y);
-      g.stroke();
-    }
-    g.fillStyle = "#cfc8ba";
-    g.fillRect(0, 462, W, 10);
-    // window, doorway, lamp
-    g.fillStyle = "#c9dde6";
-    g.fillRect(130, 110, 250, 250);
-    g.fillStyle = "#b9b2a4";
-    g.fillRect(110, 96, 46, 290);
-    g.fillRect(354, 96, 46, 290);
-    g.fillStyle = "#8d7257";
-    g.fillRect(918, 138, 196, 334);
-    g.fillStyle = "#272b36";
-    g.fillRect(934, 154, 164, 318);
-    g.fillStyle = "#5d6168";
-    g.fillRect(498, 0, 4, 70);
-    g.beginPath();
-    g.moveTo(500, 60);
-    g.lineTo(470, 120);
-    g.lineTo(530, 120);
-    g.fill();
-    // sofa and kitchen island
-    g.fillStyle = "#b8ae9f";
-    g.fillRect(40, 420, 440, 70);
-    g.fillStyle = "#c9c0b2";
-    g.fillRect(40, 480, 440, 110);
-    g.fillStyle = "#a59b8c";
-    g.fillRect(40, 580, 440, 26);
-    g.fillStyle = "#e6dac6";
-    g.fillRect(900, 540, 380, 180);
-    g.fillStyle = "#fbfaf7";
-    g.fillRect(884, 524, 396, 22);
-    // the stand-in figure, holding a phone up
-    g.fillStyle = "rgba(60,60,70,.18)";
-    g.beginPath();
-    g.ellipse(640, 668, 80, 14, 0, 0, Math.PI * 2);
-    g.fill();
-    line([23, 25, 27], 36, "#56698a");
-    line([24, 26, 28], 36, "#56698a");
-    g.fillStyle = view.top;
-    g.beginPath();
-    g.roundRect(588, 296, 104, 190, 26);
-    g.fill();
-    line([11, 13, 15], 24, "#c98f6b");
-    line([12, 14, 16], 24, "#c98f6b");
-    g.fillStyle = "#16181c";
-    g.beginPath();
-    g.roundRect(606, 342, 68, 36, 6);
-    g.fill();
-    g.fillStyle = "#c98f6b";
-    g.beginPath();
-    g.arc(640, 250, 36, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = "#2a1b12";
-    g.beginPath();
-    g.arc(640, 244, 38, Math.PI * 1.05, Math.PI * 1.95);
-    g.fill();
-    g.beginPath();
-    g.arc(640, 204, 15, 0, Math.PI * 2);
-    g.fill();
-  }
-  draw();
-  setInterval(draw, 100); // keeps frames flowing so the video element stays live
-  const media = navigator.mediaDevices ?? ((navigator as any).mediaDevices = {});
-  view.draw = draw;
-  media.getUserMedia = async () => canvas.captureStream(15);
-
-  const landmarks = Array.from({ length: 33 }, (_, i) => {
-    const p = joints[i];
-    return p
-      ? { x: p[0] / W, y: p[1] / H, z: 0, visibility: 0.98 }
-      : { x: 0.5, y: 0.5, z: 0, visibility: 0 };
+  let scene: any = null;
+  view.draw = () => scene?.drawScene(g, { top: view.top, closeup: view.closeup });
+  let levels: number[] = [1];
+  const paths = ["/scene.js", "/zoom.js"];
+  const ready = Promise.all(paths.map((p) => import(p))).then(([m, zoom]) => {
+    scene = m;
+    levels = zoom.LEVELS;
+    view.draw();
+    setInterval(view.draw, 100); // keeps frames flowing so the video element stays live
   });
+  const media = navigator.mediaDevices ?? ((navigator as any).mediaDevices = {});
+  media.getUserMedia = async () => {
+    await ready;
+    return canvas.captureStream(15);
+  };
   (window as any).Pose = class {
     callback: (results: object) => void = () => {};
     setOptions() {}
@@ -166,8 +49,19 @@ function stage(tops: { self: string; other: string }) {
       this.callback = callback;
     }
     async initialize() {}
-    async send() {
-      this.callback(view.person ? { poseLandmarks: landmarks } : {});
+    reset() {}
+    // The real detector is handed the middle of the frame at some zoom and answers in that
+    // picture's own coordinates. Work out the zoom from the picture's size and do the same.
+    async send({ image }: { image: HTMLCanvasElement }) {
+      if (!view.person || !scene) return this.callback({});
+      const widthAt = (z: number) => Math.round(1280 * z * Math.min(1, 720 / (1280 * z)));
+      const z = levels.find((l) => Math.abs(widthAt(l) - image.width) <= 1) ?? 1;
+      const poseLandmarks = scene.LANDMARKS.map((q: any) => ({
+        ...q,
+        x: (q.x - (0.5 - z / 2)) / z,
+        y: (q.y - (0.5 - z / 2)) / z,
+      }));
+      this.callback({ poseLandmarks });
     }
     close() {}
   };
@@ -239,15 +133,17 @@ async function closeup(page: Page, colour: string) {
 async function scanSelf(page: Page, top: string, picture?: string) {
   await page.waitForSelector("#scan.on", { timeout: 90_000 });
   await closeup(page, top);
-  if (picture) await shot(page, picture);
+  if (picture) await shot(page, picture, "scan");
   await page.click("#scan-capture");
   await closeup(page, JEANS);
   await page.click("#scan-capture");
   await closeup(page, "");
 }
-const shot = async (page: Page, name: string) => {
+const shot = async (page: Page, name: string, landing?: string) => {
   await page.screenshot({ path: join(OUT, `${name}.png`) });
   console.log("saved", `docs/screenshots/${name}.png`);
+  if (landing)
+    await page.screenshot({ path: join(SHOTS, `${landing}.jpg`), type: "jpeg", quality: 82 });
 };
 const phase = (page: Page, want: string) =>
   page.waitForFunction((w) => window.__tag.S.phase === w, want, { timeout: 90_000 });
@@ -284,7 +180,7 @@ try {
   await scanSelf(ana, BLUE, "02-scan-yourself");
   await ana.waitForFunction(() => window.__tag.S.server?.players.length === 1);
   await ana.waitForTimeout(400);
-  await shot(ana, "03-room-created");
+  await shot(ana, "03-room-created", "room");
   const link = await ana.evaluate(() => document.getElementById("lobby-link")!.textContent!);
 
   const beto = await phone("Beto", { self: TEAL, other: BLUE }, { width: 390, height: 780 }, link);
@@ -307,7 +203,7 @@ try {
   await Promise.all([phase(ana, "play"), phase(beto, "play")]);
   await ana.waitForSelector("#cross.locked");
   await ana.waitForTimeout(500);
-  await shot(ana, "07-on-target");
+  await shot(ana, "07-on-target", "aim");
 
   await fire(ana); // first body shot: Beto drops to 50
   await beto.waitForFunction(() => window.__tag.S.server?.players.some((p: any) => p.hp === 50));
@@ -339,8 +235,31 @@ try {
   }
   await Promise.all([phase(ana, "over"), phase(beto, "over")]);
   await ana.waitForTimeout(400);
-  await shot(ana, "11-victory");
+  await shot(ana, "11-victory", "win");
   await shot(beto, "12-defeat");
+
+  // the landing page, wide and on a phone, with its playable hero mid-shot
+  for (const [name, viewport] of [
+    ["13-landing", { width: 1280, height: 800 }],
+    ["14-landing-phone", { width: 390, height: 780 }],
+  ] as const) {
+    const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+    page.on("pageerror", (e) => {
+      throw e;
+    });
+    await page.goto(SITE + "/");
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(1200); // blaster layer
+    const box = (await page.locator("#view").boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.6);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    await page.screenshot({ path: join(OUT, `${name}.png`) });
+    console.log("saved", `docs/screenshots/${name}.png`);
+    await context.close();
+  }
 } finally {
   await browser.close();
   server.kill();

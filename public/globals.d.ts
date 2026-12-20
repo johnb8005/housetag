@@ -10,7 +10,8 @@ declare class Pose {
     }) => void,
   ): void;
   initialize(): Promise<void>;
-  send(input: { image: HTMLVideoElement }): Promise<void>;
+  send(input: { image: HTMLVideoElement | HTMLCanvasElement }): Promise<void>;
+  reset(): void;
   close?(): void;
 }
 

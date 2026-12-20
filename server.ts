@@ -14,7 +14,10 @@ const VENDOR: Record<string, string> = {
   "/vendor/three.module.min.js": join(ROOT, "node_modules/three/build/three.module.min.js"),
 };
 const POSE_DIR = join(ROOT, "node_modules/@mediapipe/pose");
-const FONT_DIR = join(ROOT, "node_modules/@fontsource/barlow-condensed/files");
+const FONT_DIRS = [
+  join(ROOT, "node_modules/@fontsource/barlow-condensed/files"),
+  join(ROOT, "node_modules/@fontsource/barlow/files"),
+];
 
 // ---------------------------------------------------------------- files
 async function file(root: string, rel: string) {
@@ -40,7 +43,15 @@ async function fetch(req: Request) {
       headers: { "Content-Type": "text/javascript", "Cache-Control": "public, max-age=86400" },
     });
   if (pathname.startsWith("/mp/")) return file(POSE_DIR, pathname.slice(4));
-  if (pathname.startsWith("/fonts/")) return file(FONT_DIR, pathname.slice(7));
+  if (pathname.startsWith("/fonts/")) {
+    for (const dir of FONT_DIRS) {
+      const res = await file(dir, pathname.slice(7));
+      if (res.status !== 404) return res;
+    }
+    return new Response("not found", { status: 404 });
+  }
+  // "/" is the landing page, "/play" the game (invite links point there)
+  if (pathname === "/play") return file(PUBLIC, "play.html");
   return file(PUBLIC, pathname === "/" ? "index.html" : pathname.slice(1));
 }
 

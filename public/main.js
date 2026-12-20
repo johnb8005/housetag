@@ -12,7 +12,7 @@ const RULES = {
   head: 100,
   body: 50,
   practiceRespawnMs: 1500,
-  pollMs: 150,
+  pollMs: 100,
 };
 const $ = (id) => document.getElementById(id);
 const field = (id) => /** @type {HTMLInputElement} */ ($(id));
@@ -43,6 +43,8 @@ const S = {
   guessAt: 0,
   scores: /** @type {Record<string, number>} */ ({}), // running match score per opponent
   shareNote: "",
+  tagAt: /** @type {any} */ (null),
+  debug: false,
   scan: /** @type {any} */ (null), // the self-scan in progress, if any
   detectorLoading: false,
   detectorError: "",
@@ -221,6 +223,12 @@ function apply(data) {
       e.killed ? sfx.out() : sfx.hurt();
     }
     if (e.type === "hit" && e.by === S.id && e.killed) sfx.kill();
+    if (e.type === "hit" && e.killed) {
+      const name = (id) => data.players.find((p) => p.id === id)?.name || "Someone";
+      if (e.by === S.id) feed(`You tagged ${name(e.target)}`, "good");
+      else if (e.target === S.id) feed(`${name(e.by)} tagged you`, "bad");
+      else feed(`${name(e.by)} tagged ${name(e.target)}`);
+    }
   }
   const me = mine();
   if (data.phase !== S.phase) {
@@ -255,6 +263,8 @@ function apply(data) {
   const out = data.phase === "play" && me && !me.alive;
   $("dead").classList.toggle("on", !!out);
   if (out) $("dead-count").textContent = String(Math.max(1, Math.ceil(me.respawnIn / 1000)));
+  if (me && me.alive && !S.wasAlive && data.phase === "play")
+    feed("You're back in. Shielded for a moment.");
   if (me && me.alive && !S.wasAlive) {
     S.ammo = RULES.magazine;
     S.reloadUntil = 0;
@@ -491,6 +501,7 @@ function aim() {
     return { target, part: null, victim: null };
   const victim = S.mode === "match" ? identify(target) : null;
   if (S.mode === "match" && !victim?.alive) return { target, part: null, victim: null };
+  if (victim?.shield > 0) return { target, part: null, victim }; // just back in: can't be hit yet
   const pad = 14 / coverScale();
   const part = hitTest(target, video.videoWidth / 2, video.videoHeight / 2, pad);
   return { target, part, victim };
@@ -546,11 +557,21 @@ function fire() {
 function damageNumber(amount, crit) {
   const el = document.createElement("b");
   el.textContent = String(amount);
+  if (crit) el.dataset.note = "Headshot";
   if (crit) el.className = "crit";
   el.style.left = innerWidth / 2 + (Math.random() - 0.5) * 30 + "px";
   el.style.top = innerHeight / 2 - 26 + "px";
   $("dmg").appendChild(el);
   setTimeout(() => el.remove(), 800);
+}
+// short lines at the top of the view: who tagged whom
+function feed(text, kind = "") {
+  const el = document.createElement("div");
+  el.textContent = text;
+  if (kind) el.className = kind;
+  $("feed").prepend(el);
+  while ($("feed").children.length > 3) $("feed").lastChild.remove();
+  setTimeout(() => el.remove(), 2600);
 }
 function hurtFlash() {
   const h = $("hurt");
@@ -600,8 +621,26 @@ function hudFrame() {
   tag.classList.toggle("on", visible);
   if (visible) {
     const p = toScreen(target.top);
-    tag.textContent = S.mode === "match" ? victim.name : "TARGET";
-    tag.style.transform = `translate(${Math.max(50, Math.min(innerWidth - 50, p.x))}px,${Math.max(innerWidth <= 560 ? 124 : 78, p.y - 8)}px) translate(-50%,-100%)`;
+    const goal = {
+      x: Math.max(50, Math.min(innerWidth - 50, p.x)),
+      y: Math.max(innerWidth <= 560 ? 124 : 78, p.y - 8),
+    };
+    // glide between detections instead of jumping; snap when it has only just appeared
+    const at = S.tagAt && now - S.tagAt.seen < 300 ? S.tagAt : { ...goal };
+    at.x += (goal.x - at.x) * 0.35;
+    at.y += (goal.y - at.y) * 0.35;
+    at.seen = now;
+    S.tagAt = at;
+    tag.textContent =
+      S.mode !== "match" ? "TARGET" : victim.shield > 0 ? `${victim.name} (shielded)` : victim.name;
+    tag.style.transform = `translate(${at.x}px,${at.y}px) translate(-50%,-100%)`;
+  }
+  $("reload").classList.toggle("empty", S.ammo === 0 && now >= S.reloadUntil);
+  if (S.debug) {
+    const d = S.detector;
+    $("debug").textContent = d
+      ? `${d.fps.toFixed(0)} looks/s, zoom ${(1 / d.zoom).toFixed(1)}x, ${d.model ? "full" : "lite"} model, camera ${video.videoWidth}x${video.videoHeight}`
+      : "detector not loaded";
   }
   $("cross").classList.toggle("locked", !!part && canShoot());
 }
@@ -685,6 +724,12 @@ $("fresh").addEventListener("click", () => {
   refreshMenu();
 });
 $("share").addEventListener("click", invite);
+// tap the clock for a readout of how the detector is doing (handy when reporting a problem)
+$("timer").addEventListener("pointerdown", (e) => {
+  e.stopPropagation();
+  S.debug = !S.debug;
+  $("debug").textContent = "";
+});
 $("rescan").addEventListener("click", scanYourself);
 $("scan-capture").addEventListener("click", () => capture(false));
 $("scan-skip").addEventListener("click", () => capture(true));

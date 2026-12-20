@@ -11,6 +11,8 @@ export const RULES = {
   head: 100,
   body: 50,
   respawnMs: rule("RESPAWN_MS", 3000),
+  // just back in: can't be hit for a moment, or whoever tagged you simply does it again
+  shieldMs: rule("SHIELD_MS", 1500),
   countdownMs: rule("COUNTDOWN_MS", 3500),
   staleMs: rule("STALE_MS", 6000),
 };
@@ -29,6 +31,7 @@ export type Player = {
   score: number;
   alive: boolean;
   respawnAt: number;
+  shieldUntil: number;
   lastSeen: number;
 };
 export type GameEvent = {
@@ -61,6 +64,7 @@ function tick(room: Room, now: number) {
       if (!p.alive && now >= p.respawnAt) {
         p.alive = true;
         p.hp = 100;
+        p.shieldUntil = p.respawnAt + RULES.shieldMs;
       }
 }
 function push(room: Room, e: Omit<GameEvent, "n">) {
@@ -126,6 +130,7 @@ export function handle(body: any, now = Date.now()) {
       score: 0,
       alive: true,
       respawnAt: 0,
+      shieldUntil: 0,
       lastSeen: now,
     };
     room.players.set(id, me);
@@ -144,7 +149,8 @@ export function handle(body: any, now = Date.now()) {
     room.players.size >= 2 &&
     (room.phase === "lobby" || room.phase === "over")
   ) {
-    for (const p of room.players.values()) Object.assign(p, { hp: 100, score: 0, alive: true });
+    for (const p of room.players.values())
+      Object.assign(p, { hp: 100, score: 0, alive: true, shieldUntil: 0 });
     room.phase = "countdown";
     room.startAt = now + RULES.countdownMs;
     room.winScore = room.players.size > 2 ? RULES.winScoreCrowd : RULES.winScoreDuel;
@@ -153,7 +159,7 @@ export function handle(body: any, now = Date.now()) {
   if (room.phase === "play" && me.alive) {
     if (body.act === "shot") push(room, { type: "shot", by: id });
     const target = body.act === "hit" ? room.players.get(String(body.target)) : undefined;
-    if (target && target !== me && target.alive) {
+    if (target && target !== me && target.alive && now >= target.shieldUntil) {
       const part = body.part === "head" ? "head" : "body";
       const dmg = RULES[part];
       target.hp = Math.max(0, target.hp - dmg);
@@ -188,6 +194,7 @@ export function handle(body: any, now = Date.now()) {
       score: p.score,
       alive: p.alive,
       respawnIn: p.alive ? 0 : Math.max(0, p.respawnAt - now),
+      shield: p.alive ? Math.max(0, p.shieldUntil - now) : 0,
     })),
     events: room.events.filter((e) => e.n > since),
   };

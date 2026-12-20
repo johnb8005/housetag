@@ -873,3 +873,76 @@ input:focus-visible {
 #crash:empty {
   display: none;
 }
+
+/* ---- who tagged whom, the empty-magazine nudge, the detector readout */
+#feed {
+  position: absolute;
+  left: 50%;
+  top: 52px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-shadow: none;
+}
+#feed div {
+  padding: 3px 12px 4px;
+  border-radius: 4px;
+  background: rgba(14, 16, 24, 0.72);
+  font-weight: 700;
+  font-style: italic;
+  font-size: 16px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  animation: feed-in 0.18s ease-out;
+}
+#feed .good {
+  background: var(--blue);
+}
+#feed .bad {
+  background: var(--red);
+}
+@keyframes feed-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+@media (max-width: 560px) {
+  #feed {
+    top: 98px;
+  }
+}
+#dmg b[data-note]::after {
+  content: attr(data-note);
+  display: block;
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin-top: -6px;
+}
+#reload.empty {
+  animation: nudge 0.7s ease-in-out infinite;
+  border-color: var(--red);
+}
+@keyframes nudge {
+  50% {
+    transform: scale(1.12);
+  }
+}
+#timer {
+  pointer-events: auto;
+  padding: 6px 4px;
+}
+#debug {
+  position: absolute;
+  left: 12px;
+  bottom: 6px;
+  font:
+    12px/1.3 ui-monospace,
+    monospace;
+  text-shadow:
+    0 0 3px #000,
+    0 0 3px #000;
+}

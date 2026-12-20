@@ -10,7 +10,7 @@ or more players).
 | ![Crosshair locked on a player](docs/screenshots/07-on-target.png) | ![Red flash when hit](docs/screenshots/08-hit.png) | ![Victory screen](docs/screenshots/11-victory.png) |
 
 The screenshots are staged: a drawn room and stand-in figure play the camera so CI can make them.
-All twelve are in `docs/screenshots/`.
+All fourteen are in `docs/screenshots/`.
 
 ## Run it
 
@@ -23,6 +23,8 @@ bun server.ts
 
 The server prints an `https://192.168.x.x:3000` address. Open it on your phone (same Wi-Fi as the
 computer). The certificate is self-signed, so each phone warns once: Advanced, Proceed.
+You land on a page that explains the game (with a blaster you can try); **Create a room** takes
+you into it. The game itself lives at `/play`, which is where invite links point.
 
 1. Type a name and tap **Create room**.
 2. **Scan yourself.** Point the camera down at your own top so it fills the box and tap
@@ -63,8 +65,15 @@ same certificate across restarts, or `-e HTTP=1` when an https proxy sits in fro
 ## Controls
 
 Left button (or a tap anywhere on the view) fires, hold it to keep firing. Right button reloads;
-the ticks beside it are your 8 shots. The crosshair turns red when the shot would land, and the
-name over the target's head says who the game thinks it is. The button top left leaves the match.
+the ticks beside it are your 8 shots, and the button pulses when you're empty. The crosshair turns
+red when the shot would land, and the name over the target's head says who it will land on.
+Lines at the top say who tagged whom. The button top left leaves the match.
+
+Tagged out means 3 seconds on the bench, then 1.5 seconds shielded so you can't be tagged again
+on the spot.
+
+Tap the clock for a small readout of how the detector is doing (looks per second, zoom, model,
+camera size). Worth a screenshot if something feels off.
 
 ## How it works
 
@@ -73,6 +82,9 @@ name over the target's head says who the game thinks it is. The button top left 
   7 times a second, so there is nothing to keep connected and a new player shows up within a blink.
 - `public/detect.js`: opens the back camera and runs MediaPipe Pose on the phone to find the
   person in view, then turns the skeleton into a head circle, torso and limbs to test shots against.
+- `public/zoom.js`: decides how far the detector zooms into the middle of the picture. The model
+  only finds people who fill a good part of what it is shown, so far-away players need a closer
+  look, and the middle is where you are aiming anyway. See "How well it sees" below.
 - `public/identify.js`: who is that? Your self-scan becomes an appearance embedding: 45 numbers
   describing the colours of your top and trousers. The server stores it against your
   player id and hands it to every phone in your room. In a match, the person in the crosshair
@@ -80,8 +92,26 @@ name over the target's head says who the game thinks it is. The button top left 
   matches nobody (a bystander) can't be hit.
 - `public/gun.js`: the Three.js layer over the camera (blaster, muzzle flash, beams).
 - `public/main.js`: match flow, HUD, trigger. `public/style.css`: the look.
+- `public/index.html`, `landing.js`, `landing.css`, `scene.js`: the landing page and its playable
+  demo (a drawn room, no camera). `public/play.html` is the game.
 
 Everything comes from `node_modules`; the phones load nothing from the internet.
+
+## How well it sees
+
+Measured with the real model on frames from a phone video of someone playing at home (upper body
+behind a kitchen counter, whole body on a staircase), resized so the player fills between a half
+and a tenth of the picture:
+
+| Player fills…                  | Whole picture only (before)       | Zooming on the middle (now)         |
+| ------------------------------ | --------------------------------- | ----------------------------------- |
+| half to a third of the picture | found in 14 of 18 looks           | found in 44 of 48                   |
+| a fifth to a tenth             | found in 8 of 27, shot lands in 4 | found in 49 of 61, shot lands in 48 |
+
+A fifth of the picture is roughly a standing adult 7 metres away with the phone held upright, or
+someone 3 to 4 metres away with only their top half showing above a sofa.
+With two people in view, a small one under the crosshair now wins over a big one at the edge.
+That is one person in one house, measured on a computer: treat it as a direction, not a promise.
 
 ## Development
 
@@ -93,7 +123,7 @@ bun check            # type-check server.ts, game.ts, tests, scripts (strict)
 bun check -p public  # type-check the browser JavaScript
 bun test             # match rules, hit detection, player recognition
 bun run ci           # all of the above, as CI runs them
-bun run screenshots  # replay a staged three-phone match in headless Chromium
+bun run screenshots  # replay a staged three-phone match; also refreshes public/shots for the landing page
 ```
 
 `bun run screenshots` needs a Chromium: `bunx playwright install chromium` once, or set
@@ -111,6 +141,7 @@ The screenshot run is a separate workflow you start by hand from the Actions tab
   or `docker run -e RESPAWN_MS=5000 ...`.
 - Magazine, fire rate, reload time: `RULES` at the top of `public/main.js`.
 - Hit box generosity: limb widths in `LIMBS` (`detect.js`) and the `pad` value in `aim()`.
+- Zoom steps and when to change them: the constants at the top of `public/zoom.js`.
 - How sure a match must be: `MIN_SCORE` in `public/identify.js` (lower = more forgiving, more mix-ups).
 
 ## Limits worth knowing
@@ -121,7 +152,8 @@ The screenshot run is a separate workflow you start by hand from the Actions tab
 - The embedding is hand-built from colour histograms, not a trained neural network. It is small,
   fast and needs no download, but it is less discerning than a learned one would be.
 - Scans live in the server's memory. Restart the server and everyone scans again.
-- The detector follows one person at a time, the most prominent one in view.
+- The detector follows one person at a time: whoever is nearest your crosshair. Name tags don't
+  appear over everyone in view at once.
 - It needs to see a head and shoulders. Someone fully behind cover, in the dark, or far across
   a big room can't be hit, which is rather the point of hiding.
 - The server trusts the phones. Fine for a living room, not for strangers.

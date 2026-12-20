@@ -1,6 +1,7 @@
 // Camera + person detection. Finds the body of whoever the phone is pointed at
 // and answers "is this screen point on their head, their body, or nothing?".
 // Uses MediaPipe Pose (loaded as a global by /mp/pose.js); everything runs on the phone.
+import { createZoomPolicy } from "./zoom.js";
 
 // facing: "environment" for the back camera (aiming), "user" for the selfie camera (scanning yourself)
 export async function startCamera(video, facing = "environment") {
@@ -15,7 +16,8 @@ export async function startCamera(video, facing = "environment") {
   old?.getTracks().forEach((t) => t.stop());
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
-    video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    // full HD if the phone offers it: the detector zooms into the middle, so pixels there matter
+    video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
   });
   video.srcObject = stream;
   video.classList.toggle("selfie", facing === "user"); // mirrored, like every selfie preview
@@ -96,7 +98,22 @@ export function buildTarget(lm, vw, vh) {
     kneeL: hipsSeen ? seen(KN_L) : null,
     kneeR: hipsSeen ? seen(KN_R) : null,
   };
-  return { head, torso, limbs, size, joints, top: { x: head.x, y: head.y - head.r } };
+  // everything we are confident about, as one rectangle: how big and where the person is
+  const box = {
+    x0: head.x - head.r,
+    y0: head.y - head.r,
+    x1: head.x + head.r,
+    y1: head.y + head.r,
+  };
+  for (let i = 0; i < lm.length; i++) {
+    if ((lm[i].visibility ?? 0) <= SEEN) continue;
+    const q = P(i);
+    box.x0 = Math.min(box.x0, q.x);
+    box.y0 = Math.min(box.y0, q.y);
+    box.x1 = Math.max(box.x1, q.x);
+    box.y1 = Math.max(box.y1, q.y);
+  }
+  return { head, torso, limbs, size, joints, box, top: { x: head.x, y: head.y - head.r } };
 }
 
 function inPolygon(pts, x, y) {
@@ -124,10 +141,24 @@ export function hitTest(target, x, y, pad = 0) {
   return null;
 }
 
-// Runs the model on the video as fast as the phone allows and keeps the newest result.
-export async function createDetector(video) {
+// Runs the model as fast as the phone allows and keeps the newest result.
+// source: the camera <video> (or, in tests, a canvas). autostart: false to drive it with step().
+const FEED_MAX = 720; // widest picture handed to the model; it shrinks its input far below this anyway
+export async function createDetector(source, { autostart = true } = {}) {
   if (typeof Pose === "undefined") throw new Error("The person detector did not load.");
-  const state = { target: null, seenAt: 0, fps: 0, model: 1, running: true, error: null };
+  const state = {
+    target: null,
+    seenAt: 0,
+    fps: 0,
+    model: 1,
+    zoom: 1, // how far the last successful look was zoomed in (1 = whole frame)
+    looks: 0,
+    running: true,
+    error: null,
+  };
+  const policy = createZoomPolicy();
+  const feed = document.createElement("canvas");
+  const feedCtx = feed.getContext("2d");
   const pose = new Pose({ locateFile: (f) => `/mp/${f}` });
   const options = () =>
     pose.setOptions({
@@ -138,25 +169,73 @@ export async function createDetector(video) {
       minTrackingConfidence: 0.5,
     });
   options();
-  pose.onResults((r) => {
-    const t = r.poseLandmarks
-      ? buildTarget(r.poseLandmarks, video.videoWidth, video.videoHeight)
-      : null;
-    if (t) {
-      state.target = t;
-      state.seenAt = performance.now();
-    }
-  });
+  let landmarks = null;
+  pose.onResults((r) => (landmarks = r.poseLandmarks || null));
   await pose.initialize();
+
+  // One look: hand the model the middle of the frame at the zoom the policy asks for.
+  let lastZoom = 0;
+  state.step = async function step() {
+    const w = source.videoWidth || source.width;
+    const h = source.videoHeight || source.height;
+    if (!w || !h) return null;
+    const zoom = policy.next();
+    if (zoom !== lastZoom) {
+      if (lastZoom) pose.reset(); // its frame-to-frame tracking means nothing across a zoom change
+      lastZoom = zoom;
+    }
+    const cw = w * zoom;
+    const ch = h * zoom;
+    const x0 = (w - cw) / 2;
+    const y0 = (h - ch) / 2;
+    const k = Math.min(1, FEED_MAX / cw);
+    const fw = Math.max(2, Math.round(cw * k));
+    const fh = Math.max(2, Math.round(ch * k));
+    if (feed.width !== fw || feed.height !== fh) {
+      feed.width = fw;
+      feed.height = fh;
+    }
+    feedCtx.drawImage(source, x0, y0, cw, ch, 0, 0, fw, fh);
+    landmarks = null;
+    await pose.send({ image: feed });
+    state.looks++;
+    let target = null;
+    if (landmarks) {
+      // from "share of the look" back to "share of the whole frame"
+      const whole = landmarks.map((q) => ({
+        x: (x0 + q.x * cw) / w,
+        y: (y0 + q.y * ch) / h,
+        visibility: q.visibility,
+      }));
+      target = buildTarget(whole, w, h);
+    }
+    const now = performance.now();
+    if (target) {
+      state.target = target;
+      state.seenAt = now;
+      state.zoom = zoom;
+    }
+    const b = target?.box;
+    policy.report(
+      target
+        ? {
+            box: { x0: b.x0 / w, y0: b.y0 / h, x1: b.x1 / w, y1: b.y1 / h },
+            onAim: !!hitTest(target, w / 2, h / 2, 0.012 * Math.min(w, h)),
+          }
+        : null,
+      now,
+    );
+    return target;
+  };
 
   let frames = 0,
     windowStart = performance.now(),
     checked = false;
-  (async function loop() {
+  async function loop() {
     while (state.running) {
-      if (video.readyState >= 2 && video.videoWidth) {
+      if (source.readyState >= 2) {
         try {
-          await pose.send({ image: video });
+          await state.step();
         } catch (e) {
           state.error = e;
         }
@@ -177,12 +256,13 @@ export async function createDetector(video) {
       await new Promise((r) => {
         // next camera frame, or a short wait if the video is stalled
         setTimeout(r, 250);
-        video.requestVideoFrameCallback
-          ? video.requestVideoFrameCallback(r)
+        source.requestVideoFrameCallback
+          ? source.requestVideoFrameCallback(r)
           : requestAnimationFrame(r);
       });
     }
-  })();
+  }
+  if (autostart) loop();
   state.current = (maxAgeMs = 350) =>
     performance.now() - state.seenAt <= maxAgeMs ? state.target : null;
   state.stop = () => {

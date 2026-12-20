@@ -1,7 +1,8 @@
 // The Three.js layer drawn over the camera: the blaster in your hands, muzzle flash and beams.
 import * as THREE from "three";
 
-export function createGunLayer(canvas) {
+// fit: "window" fills the screen (the game); "element" follows the canvas's own box (the landing page).
+export function createGunLayer(canvas, { fit = "window" } = {}) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     alpha: true,
@@ -107,14 +108,16 @@ export function createGunLayer(canvas) {
   });
 
   function resize() {
-    const w = innerWidth,
-      h = innerHeight;
+    const w = (fit === "element" ? canvas.clientWidth : innerWidth) || 1;
+    const h = (fit === "element" ? canvas.clientHeight : innerHeight) || 1;
     renderer.setSize(w, h, false);
     cam.aspect = w / h;
     cam.fov = w >= h ? 50 : 78;
     cam.updateProjectionMatrix();
   }
   addEventListener("resize", resize);
+  if (fit === "element" && typeof ResizeObserver !== "undefined")
+    new ResizeObserver(resize).observe(canvas);
   resize();
 
   let last = performance.now();
@@ -160,11 +163,18 @@ export function createGunLayer(canvas) {
   requestAnimationFrame(frame);
 
   return {
-    fire() {
+    // aimX, aimY: where the shot goes, -1..1 across the view (0, 0 is the crosshair in the game)
+    fire(aimX = 0, aimY = 0) {
       s.recoil = 1;
       flash.visible = true;
       setTimeout(() => (flash.visible = false), 45);
-      beam(new THREE.Vector3(REST.x, REST.y + 0.01, -1.05), new THREE.Vector3(0, 0, -40), 0x9fdcff);
+      const reach = 40;
+      const half = Math.tan((cam.fov * Math.PI) / 360) * reach;
+      beam(
+        new THREE.Vector3(REST.x, REST.y + 0.01, -1.05),
+        new THREE.Vector3(aimX * half * cam.aspect, aimY * half, -reach),
+        0x9fdcff,
+      );
     },
     // a shot coming at you: a red streak from the middle of the view past your shoulder
     incoming() {

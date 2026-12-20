@@ -106,6 +106,22 @@ test("two body shots or one headshot tag a player out, and they come back", () =
   expect(player(s, "ana")).toMatchObject({ hp: 0, alive: false });
 });
 
+test("just back from being tagged out, a player is shielded for a moment", () => {
+  const t = startedMatch("ana", "beto");
+  post("ana", t, { act: "hit", part: "head", target: "beto" });
+  const back = t + RULES.respawnMs;
+  let s = post("beto", back);
+  expect(player(s, "beto")).toMatchObject({ alive: true, shield: RULES.shieldMs });
+  s = post("ana", back + RULES.shieldMs - 1, { act: "hit", part: "head", target: "beto" });
+  expect(player(s, "beto")).toMatchObject({ hp: 100, alive: true });
+  expect(player(s, "ana").score).toBe(1);
+  // the shield does not stop him shooting, and it runs out
+  s = post("beto", back + 100, { act: "hit", part: "body", target: "ana" });
+  expect(player(s, "ana").hp).toBe(50);
+  s = post("ana", back + RULES.shieldMs, { act: "hit", part: "head", target: "beto" });
+  expect(player(s, "beto")).toMatchObject({ alive: false, shield: 0 });
+});
+
 test("a hit lands only on the named target, never on yourself or a stranger", () => {
   const t = startedMatch("ana", "beto", "cy");
   let s = post("ana", t, { act: "hit", part: "head", target: "cy" });
@@ -123,7 +139,7 @@ test("two players race to 3, a crowd races to 5, and anyone can start a rematch"
   let s: any;
   for (let i = 0; i < RULES.winScoreDuel; i++) {
     s = post("ana", t, { act: "hit", part: "head", target: "beto" });
-    t += RULES.respawnMs + 1;
+    t += RULES.respawnMs + RULES.shieldMs + 1; // back in, and no longer shielded
     post("ana", t);
     post("beto", t);
   }
