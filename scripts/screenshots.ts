@@ -16,8 +16,8 @@ mkdirSync(OUT, { recursive: true });
 
 // ---- the stand-in for camera and detector; runs inside the page before the game loads
 function stage(tops: { self: string; other: string }) {
-  // the selfie camera shows this player's own top, the back camera someone else's
-  const view = { top: tops.other, person: true };
+  // the back camera shows another player; during the self-scan it shows this player's own clothes
+  const view = { top: tops.other, person: true, closeup: "", draw: () => {} };
   (window as any).__stage = view;
   const W = 1280;
   const H = 720;
@@ -52,6 +52,20 @@ function stage(tops: { self: string; other: string }) {
     g.stroke();
   };
   function draw() {
+    if (view.closeup) {
+      // the phone held close to a piece of clothing: nothing but fabric
+      g.fillStyle = view.closeup;
+      g.fillRect(0, 0, W, H);
+      g.strokeStyle = "rgba(0,0,0,.06)";
+      g.lineWidth = 3;
+      for (let x = -H; x < W; x += 14) {
+        g.beginPath();
+        g.moveTo(x, 0);
+        g.lineTo(x + H, H);
+        g.stroke();
+      }
+      return;
+    }
     // room
     const wall = g.createLinearGradient(0, 0, 0, 470);
     wall.addColorStop(0, "#d9d3c7");
@@ -136,11 +150,8 @@ function stage(tops: { self: string; other: string }) {
   draw();
   setInterval(draw, 100); // keeps frames flowing so the video element stays live
   const media = navigator.mediaDevices ?? ((navigator as any).mediaDevices = {});
-  media.getUserMedia = async (constraints: any) => {
-    view.top = constraints?.video?.facingMode?.ideal === "user" ? tops.self : tops.other;
-    draw();
-    return canvas.captureStream(15);
-  };
+  view.draw = draw;
+  media.getUserMedia = async () => canvas.captureStream(15);
 
   const landmarks = Array.from({ length: 33 }, (_, i) => {
     const p = joints[i];
@@ -215,6 +226,25 @@ async function phone(
   await page.evaluate(() => document.fonts.ready);
   return page;
 }
+// The self-scan: hold the "phone" to the player's top, capture, then to their trousers, capture.
+const JEANS = "#56698a";
+async function closeup(page: Page, colour: string) {
+  await page.evaluate((c) => {
+    const stage = (window as any).__stage;
+    stage.closeup = c;
+    stage.draw();
+  }, colour);
+  await page.waitForTimeout(600); // let the new picture reach the video element and the swatch
+}
+async function scanSelf(page: Page, top: string, picture?: string) {
+  await page.waitForSelector("#scan.on", { timeout: 90_000 });
+  await closeup(page, top);
+  if (picture) await shot(page, picture);
+  await page.click("#scan-capture");
+  await closeup(page, JEANS);
+  await page.click("#scan-capture");
+  await closeup(page, "");
+}
 const shot = async (page: Page, name: string) => {
   await page.screenshot({ path: join(OUT, `${name}.png`) });
   console.log("saved", `docs/screenshots/${name}.png`);
@@ -242,24 +272,16 @@ const fire = (page: Page) =>
 // ---- the match
 try {
   await serverReady();
-  // Ana creates a room; the others arrive by her invite link. Each scans themselves on the way
-  // in, and from then on the phones tell them apart by those scans: Ana wears blue, Beto teal,
-  // Cy red, and each back camera is pointed at the player named in "other".
+  // Ana creates a room; the others arrive by her invite link. Each scans their own clothes on
+  // the way in, and from then on the phones tell them apart by those scans: Ana wears blue,
+  // Beto teal, Cy red, and each camera is pointed at the player named in "other".
   const TEAL = "#19a7a0";
   const BLUE = "#2c5ccc";
   const RED = "#cd2d32";
   const ana = await phone("Ana", { self: BLUE, other: TEAL }, { width: 844, height: 390 });
   await shot(ana, "01-menu");
   await ana.click("#play");
-  // pause her scan half way so it can be photographed
-  await ana.waitForFunction(
-    () => parseFloat(document.getElementById("scan-bar")!.style.width) >= 50,
-  );
-  await ana.evaluate(() => ((window as any).__stage.person = false));
-  await ana.waitForTimeout(300);
-  await ana.evaluate(() => (document.getElementById("scan-status")!.textContent = "Hold still…"));
-  await shot(ana, "02-scan-yourself");
-  await ana.evaluate(() => ((window as any).__stage.person = true));
+  await scanSelf(ana, BLUE, "02-scan-yourself");
   await ana.waitForFunction(() => window.__tag.S.server?.players.length === 1);
   await ana.waitForTimeout(400);
   await shot(ana, "03-room-created");
@@ -269,6 +291,7 @@ try {
   await shot(beto, "04-invited");
   const cy = await phone("Cy", { self: RED, other: BLUE }, { width: 844, height: 390 }, link);
   await Promise.all([beto.click("#play"), cy.click("#play")]);
+  await Promise.all([scanSelf(beto, TEAL), scanSelf(cy, RED)]);
   await ana.waitForFunction(() => window.__tag.S.server?.players.length === 3);
   await beto.waitForFunction(() => window.__tag.S.server?.players.length === 3, null, {
     timeout: 90_000,

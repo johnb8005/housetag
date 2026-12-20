@@ -2,7 +2,7 @@
 // a hit counts when your crosshair is on the person the camera sees.
 import { startCamera, createDetector, hitTest } from "./detect.js";
 import { createGunLayer } from "./gun.js";
-import { MIN_SCORE, average, describe, encode, matchPlayer } from "./identify.js";
+import { BOX, MIN_SCORE, boxLook, describe, encode, matchPlayer } from "./identify.js";
 import { initAudio, sfx } from "./sfx.js";
 
 const RULES = {
@@ -43,7 +43,9 @@ const S = {
   guessAt: 0,
   scores: /** @type {Record<string, number>} */ ({}), // running match score per opponent
   shareNote: "",
-  scanning: false,
+  scan: /** @type {any} */ (null), // the self-scan in progress, if any
+  detectorLoading: false,
+  detectorError: "",
   reloading: false,
   server: null,
   since: 0,
@@ -72,6 +74,15 @@ const notice = (text) => ($("notice").textContent = text || "");
 
 // ------------------------------------------------------------------ getting in
 async function enter(mode) {
+  try {
+    await enterUnguarded(mode);
+  } catch (e) {
+    // never fail silently: say what went wrong where the player is looking
+    show("menu");
+    notice(`Something went wrong: ${e?.message || e}`);
+  }
+}
+async function enterUnguarded(mode) {
   initAudio();
   notice("");
   S.name = (field("name").value.trim() || "PLAYER").toUpperCase().slice(0, 12);
@@ -102,10 +113,6 @@ async function enter(mode) {
       notice("Starting the camera…");
       await startCamera(video);
     }
-    if (!S.detector) {
-      notice("Loading the person detector…");
-      S.detector = await createDetector(video);
-    }
   } catch (e) {
     const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
     notice(
@@ -118,9 +125,10 @@ async function enter(mode) {
     button("play").disabled = button("practice").disabled = false;
   }
   notice("");
+  loadDetector(); // carries on in the background; nothing below waits for it
   if (mode === "match") {
     // nobody plays unidentified: scan yourself first unless the server already knows you
-    if (!(await enrolled()) && !(await selfScan())) return;
+    if (!(await enrolled()) && !(await scanYourself())) return;
     if (!S.room) S.room = newRoomCode();
     history.replaceState(null, "", "#" + S.room); // the address bar is now the invite link
     refreshMenu();
@@ -190,7 +198,7 @@ function apply(data) {
   if (data.left || data.error) return;
   if (data.needScan) {
     // the server forgot us (it restarted): scan again, then carry on
-    if (!S.scanning) selfScan();
+    if (!S.scan) scanYourself().then((ok) => (ok ? show("lobby") : leave()));
     return;
   }
   if (data.full) {
@@ -218,12 +226,12 @@ function apply(data) {
   if (data.phase !== S.phase) {
     const from = S.phase;
     S.phase = data.phase;
-    if (data.phase === "lobby" && !S.scanning) show("lobby");
+    if (data.phase === "lobby" && !S.scan) show("lobby");
     if (data.phase === "countdown") {
       S.ammo = RULES.magazine;
       S.reloadUntil = 0;
       S.lastCount = 0;
-      S.scanning = false; // a match is starting: a half-done rescan can wait
+      S.scan?.done(false); // a match is starting: a half-done rescan can wait
       show(null);
     }
     if (data.phase === "play") {
@@ -271,51 +279,80 @@ async function enrolled() {
     return false;
   }
 }
-const LOOKS = 12;
-async function selfScan() {
-  const back = $("lobby").classList.contains("on") ? "lobby" : "menu";
-  const say = (text) => ($("scan-status").textContent = text);
-  $("scan-bar").style.width = "0%";
-  say("Starting the selfie camera…");
-  show("scan");
-  S.scanning = true;
-  let saved = false;
-  try {
-    await startCamera(video, "user");
-    const looks = [];
-    let waitingSince = performance.now();
-    while (S.scanning && looks.length < LOOKS) {
-      await new Promise((r) => setTimeout(r, 130));
-      const target = S.detector.current(250);
-      const look = target && describe(video, target);
-      if (!look) {
-        if (performance.now() - waitingSince > 1200)
-          say("Hold the phone out so your head and top are both in the picture.");
-        continue;
-      }
-      waitingSince = performance.now();
-      looks.push(look);
-      say("Hold still…");
-      $("scan-bar").style.width = `${(looks.length / LOOKS) * 100}%`;
-    }
-    if (S.scanning) {
-      const me = average(looks);
-      const reply = await post({ act: "enroll", emb: encode(me), tint: me.tint });
-      saved = !!reply.enrolled;
-      if (saved) sfx.kill();
-    }
-  } catch (e) {
-    notice(e?.message || "Could not scan. Try again.");
-  }
-  S.scanning = false;
-  try {
-    await startCamera(video, "environment"); // back to the camera you aim with
-  } catch (e) {
-    notice("Could not switch back to the main camera. Reload the page.");
-  }
-  show(back);
-  return saved;
+// The person detector is 10 MB of model: it loads while you scan and wait in the lobby.
+function loadDetector() {
+  if (S.detector || S.detectorLoading) return;
+  S.detectorLoading = true;
+  S.detectorError = "";
+  createDetector(video)
+    .then((d) => (S.detector = d))
+    .catch((e) => (S.detectorError = e?.message || String(e)))
+    .finally(() => {
+      S.detectorLoading = false;
+      if ($("lobby").classList.contains("on")) renderLobby();
+    });
 }
+
+// Two taps, no cleverness: fill the box with your top and capture, then your trousers.
+// It uses the same back camera everyone will later aim at you with.
+function scanYourself() {
+  return new Promise((resolve) => {
+    const back = $("lobby").classList.contains("on") ? "lobby" : "menu";
+    S.scan = {
+      step: 0,
+      top: null,
+      busy: false,
+      done: (ok) => (show(back), (S.scan = null), resolve(ok)),
+    };
+    renderScan();
+    show("scan");
+  });
+}
+function renderScan(message) {
+  const top = S.scan.step === 0;
+  $("scan-step").textContent = top ? "Step 1 of 2" : "Step 2 of 2";
+  $("scan-title").textContent = top ? "Scan your top" : "Scan your trousers";
+  $("scan-status").textContent =
+    message ||
+    (top
+      ? "Point the camera down at your own top so it fills the box, then capture."
+      : "Now fill the box with your trousers, shorts or skirt.");
+  $("scan-skip").hidden = top;
+}
+async function capture(skip) {
+  const scan = S.scan;
+  if (!scan || scan.busy) return;
+  const look = skip ? null : boxLook(video);
+  if (!skip && !look)
+    return renderScan("The camera isn't showing a picture yet. Give it a second.");
+  if (scan.step === 0) {
+    scan.top = look;
+    scan.step = 1;
+    sfx.hit();
+    return renderScan();
+  }
+  scan.busy = true;
+  renderScan("Saving…");
+  try {
+    // the top stands for chest and waist; trousers are optional
+    const me = { parts: [scan.top.hist, scan.top.hist, look?.hist || null], tint: scan.top.tint };
+    const reply = await post({ act: "enroll", emb: encode(me), tint: me.tint });
+    if (!reply.enrolled) throw new Error(reply.error || "The server did not accept the scan.");
+    sfx.kill();
+    scan.done(true);
+  } catch (e) {
+    scan.busy = false;
+    renderScan(`Could not save: ${e?.message || e}. Try again.`);
+  }
+}
+// keeps the on-screen box over the exact part of the picture that gets read, and shows its colour
+setInterval(() => {
+  if (!S.scan || !video.videoWidth) return;
+  const side = BOX * Math.min(video.videoWidth, video.videoHeight) * coverScale();
+  $("scan-box").style.width = $("scan-box").style.height = `${side}px`;
+  const look = boxLook(video);
+  if (look) $("scan-swatch").style.background = `rgb(${look.tint.join(",")})`;
+}, 200);
 
 // ------------------------------------------------------------------ rooms and invites
 // A room is just a short code in the address after #. Creating one makes a fresh code;
@@ -384,6 +421,8 @@ function renderLobby() {
   $("go").classList.toggle("ghost", !ready);
   $("share").classList.toggle("ghost", ready);
   $("lobby-status").textContent =
+    (S.detectorError &&
+      `The person detector failed to load (${S.detectorError}). Reload the page.`) ||
     S.shareNote ||
     (ready
       ? `${players.length} players are in. Spread out, then anyone can start.`
@@ -547,6 +586,8 @@ function hudFrame() {
     S.mode === "match"
       ? `${me?.name ?? S.name} ${me?.score ?? 0}  ·  ${lead?.score ?? 0} ${lead?.name ?? "—"}`
       : `PRACTICE  ·  ${S.practice.score} ${S.practice.score === 1 ? "TAG" : "TAGS"}`;
+  if (!S.detector)
+    $("score").textContent = S.detectorError ? "DETECTOR FAILED · RELOAD" : "LOADING DETECTOR…";
   const secs = Math.floor((now - S.startedAt) / 1000);
   $("timer").textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 
@@ -644,11 +685,22 @@ $("fresh").addEventListener("click", () => {
   refreshMenu();
 });
 $("share").addEventListener("click", invite);
-$("rescan").addEventListener("click", selfScan);
-$("scan-cancel").addEventListener("click", () => (S.scanning = false));
+$("rescan").addEventListener("click", scanYourself);
+$("scan-capture").addEventListener("click", () => capture(false));
+$("scan-skip").addEventListener("click", () => capture(true));
+$("scan-cancel").addEventListener("click", () => S.scan?.done(false));
 if (!isSecureContext)
   notice(
     "This page is not on https, so the phone will refuse the camera. Use the https address the server printed.",
   );
+
+// Anything unexpected is shown on screen, small, so a player can read it out or screenshot it.
+function crash(text) {
+  $("crash").textContent = String(text).slice(0, 200);
+}
+addEventListener("error", (e) =>
+  crash(`${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})`),
+);
+addEventListener("unhandledrejection", (e) => crash(e.reason?.message || e.reason));
 
 window.__tag = { S, aim, fire, reload, enter, gun, show, api }; // handles for automated checks

@@ -767,36 +767,80 @@ input:focus-visible {
   user-select: all;
 }
 
-/* ---- scanning yourself */
-#cam.selfie {
-  transform: scaleX(-1);
-}
+/* ---- scanning yourself: words above the box and buttons below it when the phone is upright,
+   words to the left and buttons to the right when it is sideways */
 #scan {
-  background: linear-gradient(
-    180deg,
-    rgba(9, 10, 26, 0.72),
-    rgba(9, 10, 26, 0.15) 38%,
-    rgba(9, 10, 26, 0.15) 55%,
-    rgba(9, 10, 26, 0.8)
-  );
-  place-items: start center;
+  background: none;
+  padding: 0;
+}
+#scan > div {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+}
+#scan .words,
+#scan .row {
+  background: rgba(9, 10, 26, 0.78);
+  padding: 14px 18px;
+  width: 100%;
 }
 #scan h1 {
-  font-size: clamp(34px, min(10vmin, 12vh), 72px);
+  font-size: clamp(30px, min(9vmin, 11vh), 60px);
 }
-#scan-track {
-  width: min(280px, 70vw);
-  height: 8px;
-  margin: 14px auto 0;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.28);
-  overflow: hidden;
+#scan p {
+  margin-top: 8px;
 }
-#scan-bar {
-  width: 0;
-  height: 100%;
-  background: #fff;
-  transition: width 0.12s linear;
+#scan .cta {
+  margin: 6px 5px;
+}
+/* the square of camera picture that gets read; main.js sizes it to match */
+#scan-box {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 40vmin;
+  height: 40vmin;
+  transform: translate(-50%, -50%);
+  border: 3px solid #fff;
+  border-radius: 10px;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+#scan-swatch {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 30%;
+  height: 30%;
+  border: 3px solid #fff;
+  border-radius: 10px 0 10px 0;
+}
+@media (orientation: landscape) {
+  #scan > div {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  #scan .words,
+  #scan .row {
+    width: 30%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  #scan .words {
+    text-align: left;
+  }
+  #scan .words .kicker,
+  #scan .words p {
+    margin-left: 0;
+    margin-right: 0;
+  }
+  #scan .row {
+    align-items: center;
+  }
 }
 .screen p.fine {
   font-size: 14px;
@@ -812,15 +856,20 @@ input:focus-visible {
   opacity: 0.8;
   padding: 6px 10px;
 }
-#scan > div {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+#crash {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9;
+  padding: 3px 8px;
+  font:
+    12px/1.3 ui-monospace,
+    monospace;
+  color: #ffd0d6;
+  background: rgba(60, 0, 10, 0.85);
+  pointer-events: none;
 }
-#scan .fine {
-  margin-top: auto;
-}
-#scan #scan-cancel {
-  margin-left: 0;
+#crash:empty {
+  display: none;
 }

@@ -25,13 +25,13 @@ The server prints an `https://192.168.x.x:3000` address. Open it on your phone (
 computer). The certificate is self-signed, so each phone warns once: Advanced, Proceed.
 
 1. Type a name and tap **Create room**.
-2. **Scan yourself.** The selfie camera comes on; hold the phone out so your head and top are in
-   the picture and keep still for a couple of seconds. That scan is how every other phone will
-   know it's you. You do it once; the server remembers it for later rooms.
+2. **Scan yourself.** Point the camera down at your own top so it fills the box and tap
+   **Capture**, then do the same for your trousers (or skip). That scan is how every other phone
+   will know it's you. You do it once; the server remembers it for later rooms.
 3. Tap **Invite players**. Your phone's share sheet opens with the room link; send it however
    you like. (Where there is no share sheet the link is copied instead, and it is always shown
    under the buttons.)
-4. The others open the link, pick a name, tap **Join room** and scan themselves. They appear in
+4. The others open the link, pick a name, tap **Join room** and scan themselves the same way. They appear in
    everyone's lobby straight away, each with the colour their scan found.
 5. Anyone taps **Start match** once two or more are in. Latecomers drop into the running match.
 
@@ -74,7 +74,7 @@ name over the target's head says who the game thinks it is. The button top left 
 - `public/detect.js`: opens the back camera and runs MediaPipe Pose on the phone to find the
   person in view, then turns the skeleton into a head circle, torso and limbs to test shots against.
 - `public/identify.js`: who is that? Your self-scan becomes an appearance embedding: 45 numbers
-  describing the colours of your chest, waist and thighs. The server stores it against your
+  describing the colours of your top and trousers. The server stores it against your
   player id and hands it to every phone in your room. In a match, the person in the crosshair
   gets the same treatment and is matched against the players still standing. Someone who
   matches nobody (a bystander) can't be hit.

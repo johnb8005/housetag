@@ -12,7 +12,7 @@ export const BINS = 15; // 12 hues, then black, grey, white
 export const PARTS = 3; // chest, waist, thighs
 export const EMBEDDING_LENGTH = BINS * PARTS; // keep in step with game.ts
 export const MIN_SCORE = 0.5; // below this the person is nobody we know (a bystander, say)
-const WEIGHTS = [0.4, 0.3, 0.3];
+const WEIGHTS = [0.55, 0.15, 0.3]; // the top says most; waist and trousers look alike on many people
 
 // hue in degrees, chroma (how far from grey, 0..1) and lightness (0..1)
 function hcl(r, g, b) {
@@ -56,6 +56,17 @@ export function histogram(pixels) {
   }
   const total = pixels.length / 3;
   return bins.map((v) => v / total);
+}
+
+// A player seen across a room is darker than their close-up scan: shadow, folds, a strip of
+// background. So in a live view, dark pixels count for less than coloured ones.
+const SHADOW = 0.35;
+export function liftShadows(hist) {
+  if (!hist) return null;
+  const out = hist.slice();
+  out[12] *= SHADOW;
+  const total = out.reduce((a, b) => a + b, 0);
+  return total > 0 ? out.map((v) => v / total) : hist;
 }
 
 // A descriptor is { parts: [histogram | null, ...], tint: [r, g, b] | null }.
@@ -122,6 +133,45 @@ export function matchPlayer(desc, opponents, minScore = MIN_SCORE) {
 }
 
 // ---- reading a descriptor off the camera (browser only)
+// The self-scan: the middle square of the picture, BOX of its shorter side across.
+export const BOX = 0.4;
+let boxScratch = null;
+export function boxLook(video) {
+  if (!video.videoWidth) return null;
+  const side = BOX * Math.min(video.videoWidth, video.videoHeight);
+  if (!boxScratch) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 48;
+    boxScratch = c.getContext("2d", { willReadFrequently: true });
+  }
+  try {
+    boxScratch.drawImage(
+      video,
+      (video.videoWidth - side) / 2,
+      (video.videoHeight - side) / 2,
+      side,
+      side,
+      0,
+      0,
+      48,
+      48,
+    );
+    const px = boxScratch.getImageData(0, 0, 48, 48).data;
+    const rgb = [];
+    for (let i = 0; i < px.length; i += 4) rgb.push(px[i], px[i + 1], px[i + 2]);
+    const hist = histogram(rgb);
+    if (!hist) return null;
+    const channel = (c) => {
+      const v = [];
+      for (let i = c; i < rgb.length; i += 3) v.push(rgb[i]);
+      return v.sort((p, q) => p - q)[v.length >> 1];
+    };
+    return { hist, tint: [channel(0), channel(1), channel(2)] };
+  } catch (e) {
+    return null;
+  }
+}
+
 const SMALL = 224;
 let scratch = null;
 // Looks at the detected person in the current video frame. target comes from detect.js.
@@ -165,7 +215,7 @@ export function describe(video, target) {
       const left = lerp(J.shoulderL, J.hipL, t);
       const right = lerp(J.shoulderR, J.hipR, t);
       for (let u = 0; u < 8; u++) {
-        const k = 0.2 + (0.6 * (u + 0.5)) / 8;
+        const k = 0.28 + (0.44 * (u + 0.5)) / 8;
         points.push([left[0] + (right[0] - left[0]) * k, left[1] + (right[1] - left[1]) * k]);
       }
     }
@@ -182,7 +232,7 @@ export function describe(video, target) {
       for (const dx of [-0.05, 0.05]) thighs.push([x + dx * target.size, y]);
     }
   }
-  let chest = band(0.08, 0.5);
+  let chest = band(0.12, 0.48);
   if (!chest.length) {
     // hips hidden: a patch below the shoulder line
     const midX = (J.shoulderL.x + J.shoulderR.x) / 2;
@@ -195,7 +245,9 @@ export function describe(video, target) {
         ]);
   }
   const chestPixels = read(chest);
-  const parts = [histogram(chestPixels), histogram(read(band(0.5, 0.95))), histogram(read(thighs))];
+  const parts = [chestPixels, read(band(0.55, 0.92)), read(thighs)].map((px) =>
+    liftShadows(histogram(px)),
+  );
   if (!parts[0]) return null;
   const channel = (c) => {
     const v = [];

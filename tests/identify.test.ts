@@ -7,6 +7,7 @@ import {
   EMBEDDING_LENGTH,
   encode,
   histogram,
+  liftShadows,
   matchPlayer,
   MIN_SCORE,
   similarity,
@@ -118,4 +119,19 @@ test("encode and decode round-trip, and averaging several looks stays a valid de
   expect(similarity(back, mean)!).toBeGreaterThan(0.999);
   expect(decode([1, 2, 3])).toBeNull();
   expect(decode(encode(outfit(TOPS.red!, null)))!.parts[2]).toBeNull();
+});
+
+test("a live view full of shadow still reads as the colour underneath", () => {
+  // a yellow top seen across a dim room: a third yellow, the rest shadow
+  const dim = histogram([...cloth([230, 195, 60], 30), ...cloth([20, 18, 16], 60)])!;
+  const scan = { parts: [histogram(cloth([230, 195, 60]))!, null, null] };
+  const black = { parts: [histogram(cloth([30, 30, 34]))!, null, null] };
+  const raw = { parts: [dim, null, null] };
+  const lifted = { parts: [liftShadows(dim), null, null] };
+  expect(similarity(raw, scan)!).toBeLessThan(similarity(raw, black)!); // fooled without the lift
+  expect(similarity(lifted, scan)!).toBeGreaterThan(similarity(lifted, black)! + 0.2);
+  expect(liftShadows(dim)!.reduce((a: number, b: number) => a + b, 0)).toBeCloseTo(1, 5);
+  // someone really in black is still black
+  const inBlack = { parts: [liftShadows(histogram(cloth([30, 30, 34], 60, 4))), null, null] };
+  expect(similarity(inBlack, black)!).toBeGreaterThan(0.85);
 });
